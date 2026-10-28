@@ -192,9 +192,10 @@ async function questionToXml(q: Question, index: number, ctx: MediaCtx): Promise
     for (const opt of q.options as TrueFalseOption[]) {
       paras.push(`<w:p><w:pPr><w:ind w:left="360"/></w:pPr><w:r><w:t xml:space="preserve">${opt.key}) </w:t></w:r>${await segmentsToXml(opt.html, ctx)}</w:p>`)
     }
-  } else {
+  } else if (q.part === 'short_answer') {
     paras.push(`<w:p><w:pPr><w:ind w:left="360"/></w:pPr><w:r><w:i/><w:t xml:space="preserve">(Trả lời: .............................)</w:t></w:r></w:p>`)
   }
+  // essay: chỉ in đề bài (học sinh làm ra giấy)
 
   return paras.join('')
 }
@@ -203,6 +204,7 @@ const PART_LABEL: Record<Question['part'], string> = {
   mcq: 'PHẦN I — TRẮC NGHIỆM',
   true_false: 'PHẦN II — ĐÚNG / SAI',
   short_answer: 'PHẦN III — TRẢ LỜI NGẮN',
+  essay: 'PHẦN IV — TỰ LUẬN',
 }
 
 /** Xuất đề thi (không kèm đáp án — bản đề sạch để phát cho học sinh) + 1 trang đáp án riêng ở cuối. */
@@ -214,11 +216,15 @@ export async function exportExamToWord(title: string, questions: Question[]): Pr
     `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="300"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="32"/></w:rPr><w:t xml:space="preserve">${escapeXml(title)}</w:t></w:r></w:p>`,
   )
 
+  // Đề 4 phần (có tự luận): đánh số câu lại từ 1 ở mỗi PHẦN như đề kiểm tra khối 10, 11.
+  // Đề 3 phần giữ cách đánh số liên tục như trước.
+  const perPart = questions.some((q) => q.part === 'essay')
   let counter = 0
-  for (const part of ['mcq', 'true_false', 'short_answer'] as const) {
+  for (const part of ['mcq', 'true_false', 'short_answer', 'essay'] as const) {
     const group = questions.filter((q) => q.part === part)
     if (group.length === 0) continue
     bodyParts.push(heading(PART_LABEL[part]))
+    if (perPart) counter = 0
     for (const q of group) {
       counter++
       bodyParts.push(await questionToXml(q, counter, ctx))
@@ -229,8 +235,12 @@ export async function exportExamToWord(title: string, questions: Question[]): Pr
   bodyParts.push('<w:p><w:pPr><w:pageBreakBefore/></w:pPr></w:p>')
   bodyParts.push(heading('ĐÁP ÁN'))
   counter = 0
-  for (const part of ['mcq', 'true_false', 'short_answer'] as const) {
+  for (const part of ['mcq', 'true_false', 'short_answer', 'essay'] as const) {
     const group = questions.filter((q) => q.part === part)
+    if (perPart && group.length > 0) {
+      counter = 0
+      bodyParts.push(`<w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">${escapeXml(PART_LABEL[part])}</w:t></w:r></w:p>`)
+    }
     for (const q of group) {
       counter++
       const ans =
@@ -238,7 +248,9 @@ export async function exportExamToWord(title: string, questions: Question[]): Pr
           ? q.correct_answer || '?'
           : q.part === 'short_answer'
           ? q.correct_answer || '?'
-          : (q.options as TrueFalseOption[]).map((o) => `${o.key}) ${o.correct ? 'Đ' : 'S'}`).join('  ')
+          : q.part === 'essay'
+          ? `(${q.points} điểm) — xem lời giải/hướng dẫn chấm trên hệ thống`
+          : ((q.options as TrueFalseOption[]) || []).map((o) => `${o.key}) ${o.correct ? 'Đ' : 'S'}`).join('  ')
       bodyParts.push(
         `<w:p><w:r><w:t xml:space="preserve">Câu ${counter}: ${escapeXml(ans)}</w:t></w:r></w:p>`,
       )

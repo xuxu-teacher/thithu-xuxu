@@ -10,6 +10,7 @@ import TeacherClassDetail from './pages/TeacherClassDetail'
 import TeacherExamCreate from './pages/TeacherExamCreate'
 import TeacherExamResults from './pages/TeacherExamResults'
 import TeacherExamEdit from './pages/TeacherExamEdit'
+import TeacherEssayGrading from './pages/TeacherEssayGrading'
 import TeacherAllExams from './pages/TeacherAllExams'
 import TeacherLessons from './pages/TeacherLessons'
 import TeacherQuestionBankUpload from './pages/TeacherQuestionBankUpload'
@@ -87,6 +88,14 @@ export default function App() {
           }
         />
 
+        <Route
+          path="/teacher/exams/:examId/essays"
+          element={
+            <TeacherRoute>
+              <TeacherEssayGrading />
+            </TeacherRoute>
+          }
+        />
         <Route
           path="/teacher/classes/:classId/exams/new-hub"
           element={

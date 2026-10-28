@@ -1,5 +1,5 @@
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { v4 as uuid } from 'uuid'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
@@ -7,6 +7,10 @@ import { parseWordExam, DraftQuestionData } from '../utils/docxParser'
 import { handlePasteImage, fileToImgTag } from '../utils/imagePaste'
 import { MCQOption, QuestionPart, ScoringMethod, TrueFalseOption } from '../types'
 import MathRenderer from '../components/MathRenderer'
+import ExamPointsSummary from '../components/ExamPointsSummary'
+import { DEFAULT_POINTS, hasEssay, pointsByPart } from '../utils/examParts'
+
+type ExamFormat = 'three_part' | 'four_part'
 
 interface DraftQuestion extends DraftQuestionData {}
 
@@ -21,6 +25,7 @@ export default function TeacherExamCreate() {
   const { classId } = useParams()
   const { teacher } = useAuth()
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
 
   const [title, setTitle] = useState('')
   const [waveNumber, setWaveNumber] = useState(1)
@@ -37,6 +42,27 @@ export default function TeacherExamCreate() {
   const [previewMode, setPreviewMode] = useState(false)
   const [onlyFlagged, setOnlyFlagged] = useState(false)
   const [scrollToKey, setScrollToKey] = useState<string | null>(null)
+  // Hình thức đề: 3 phần (TN THPT, lớp 12) hoặc 4 phần có tự luận (lớp 10, 11)
+  const [format, setFormat] = useState<ExamFormat>(
+    searchParams.get('format') === 'four_part' ? 'four_part' : 'three_part',
+  )
+  const [graceMinutes, setGraceMinutes] = useState(10)
+  const fourPart = format === 'four_part'
+
+  // Lớp khối 10, 11 -> mặc định đề 4 phần (nếu không chỉ định qua link)
+  useEffect(() => {
+    if (searchParams.get('format')) return
+    supabase
+      .from('classes')
+      .select('grade')
+      .eq('id', classId)
+      .single()
+      .then(({ data }) => {
+        const g = String((data as { grade?: string } | null)?.grade || '')
+        if (g === '10' || g === '11') setFormat('four_part')
+      })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [classId])
 
   useEffect(() => {
     if (!previewMode && scrollToKey) {
@@ -69,6 +95,13 @@ export default function TeacherExamCreate() {
 
       const notices: string[] = []
       notices.push(`Đã tách được ${result.questions.length} câu hỏi từ file Word.`)
+      const essayCount = result.questions.filter((q) => q.part === 'essay').length
+      if (essayCount > 0) {
+        setFormat('four_part')
+        notices.push(
+          `Có ${essayCount} câu tự luận (Phần IV) — đã chuyển sang hình thức đề 4 phần. Kiểm tra điểm từng câu và hướng dẫn chấm của các câu này.`,
+        )
+      }
       const needReview = result.questions.filter((q) => q.needsReview).length
       if (needReview > 0) {
         notices.push(
@@ -111,6 +144,23 @@ export default function TeacherExamCreate() {
     ])
   }
 
+  function addEssayQuestion() {
+    setQuestions((prev) => [
+      ...prev,
+      {
+        key: uuid(),
+        order_index: prev.length + 1,
+        part: 'essay',
+        content_html: 'Nhập đề bài tự luận...',
+        options: [],
+        correct_answer: '',
+        explanation_html: '',
+        points: 1,
+        needsReview: false,
+      },
+    ])
+  }
+
   function updateQuestion(key: string, patch: Partial<DraftQuestion>) {
     setQuestions((prev) => prev.map((q) => (q.key === key ? { ...q, ...patch } : q)))
   }
@@ -119,7 +169,8 @@ export default function TeacherExamCreate() {
     updateQuestion(key, {
       part,
       options: part === 'mcq' ? emptyMcq() : part === 'true_false' ? emptyTF() : [],
-      correct_answer: '',
+      correct_answer: part === 'mcq' ? 'A' : '',
+      points: DEFAULT_POINTS[part],
       needsReview: false,
     })
   }
@@ -132,6 +183,19 @@ export default function TeacherExamCreate() {
     e.preventDefault()
     setError(null)
     if (questions.length === 0) return setError('Đề thi cần ít nhất 1 câu hỏi.')
+    if (!(new Date(closeAt).getTime() > new Date(openAt).getTime()))
+      return setError('Giờ đóng cổng thi phải sau giờ mở cổng thi.')
+    const badPoint = questions.findIndex((q) => !(Number(q.points) > 0))
+    if (badPoint >= 0) return setError(`Câu ${badPoint + 1} chưa có điểm (điểm phải lớn hơn 0).`)
+    if (fourPart && !hasEssay(questions))
+      return setError('Đề 4 phần cần ít nhất 1 câu tự luận (Phần IV). Đổi dạng câu thành "Tự luận" hoặc bấm "+ Thêm câu tự luận".')
+    const warn: string[] = []
+    const total = pointsByPart(questions).total
+    if (fourPart && Math.abs(total - 10) > 1e-9) warn.push(`Tổng điểm toàn đề là ${total} (chưa bằng 10).`)
+    const noGuide = questions.filter((q) => q.part === 'essay' && !q.explanation_html.replace(/<[^>]*>/g, '').trim()).length
+    if (noGuide > 0)
+      warn.push(`${noGuide} câu tự luận chưa có lời giải/hướng dẫn chấm — AI vẫn chấm được nhưng kém chính xác hơn.`)
+    if (warn.length > 0 && !window.confirm(warn.join('\n') + '\n\nVẫn lưu đề thi?')) return
     setSaving(true)
     try {
       const { data: exam, error: examErr } = await supabase
@@ -146,6 +210,7 @@ export default function TeacherExamCreate() {
           close_at: new Date(closeAt).toISOString(),
           scoring_method: scoringMethod,
           requires_previous_wave: requiresPrev,
+          ...(hasEssay(questions) ? { essay_grace_minutes: graceMinutes } : {}),
         })
         .select()
         .single()
@@ -156,8 +221,8 @@ export default function TeacherExamCreate() {
         order_index: i + 1,
         part: q.part,
         content_html: q.content_html,
-        options: q.part === 'short_answer' ? null : q.options,
-        correct_answer: q.part === 'true_false' ? null : q.correct_answer,
+        options: q.part === 'short_answer' || q.part === 'essay' ? null : q.options,
+        correct_answer: q.part === 'true_false' || q.part === 'essay' ? null : q.correct_answer,
         explanation_html: q.explanation_html,
         points: q.points,
       }))
@@ -244,9 +309,12 @@ export default function TeacherExamCreate() {
               {q.part === 'short_answer' && (
                 <p>Đáp án đúng: <b>{q.correct_answer || '(chưa nhập)'}</b></p>
               )}
+              {q.part === 'essay' && (
+                <p style={{ fontSize: 13 }}>✍️ Tự luận — học sinh làm ra giấy, chụp ảnh tải lên; AI chấm theo hướng dẫn chấm bên dưới.</p>
+              )}
               {q.explanation_html && (
                 <div className="explanation">
-                  <b>Lời giải:</b>
+                  <b>{q.part === 'essay' ? 'Lời giải / Hướng dẫn chấm:' : 'Lời giải:'}</b>
                   <MathRenderer html={q.explanation_html} />
                 </div>
               )}
@@ -258,6 +326,29 @@ export default function TeacherExamCreate() {
       <form onSubmit={handleSave}>
         <div className="card">
           <h2>1. Thiết lập đợt thi</h2>
+          <label>Hình thức đề</label>
+          <select value={format} onChange={(e) => setFormat(e.target.value as ExamFormat)}>
+            <option value="three_part">Đề 3 phần — trắc nghiệm theo cấu trúc thi TN THPT (lớp 12)</option>
+            <option value="four_part">Đề 4 phần có tự luận — khối 10, 11 (Phần IV: học sinh tải ảnh bài làm, AI chấm)</option>
+          </select>
+          {fourPart && (
+            <div className="explanation" style={{ marginTop: -4 }}>
+              Cấu trúc khuyến nghị (10 điểm): <b>Phần I</b> 12 câu × 0,25 = 3đ · <b>Phần II</b> 2 câu × 1đ = 2đ ·{' '}
+              <b>Phần III</b> 4 câu × 0,5 = 2đ · <b>Phần IV</b> tự luận 3đ (điểm từng câu do cô nhập). Hết giờ làm bài,
+              phần trắc nghiệm tự khóa; học sinh có thêm thời gian bên dưới chỉ để chụp/tải ảnh bài tự luận rồi nộp.
+              Nộp xong AI chấm Phần IV, chỉ lỗi sai và cộng vào tổng điểm ngay (ghi rõ là điểm do AI chấm, cô sửa
+              được ở trang "Chấm tự luận").
+              <label style={{ marginTop: 10 }}>Thời gian cộng thêm để tải ảnh bài tự luận (phút)</label>
+              <input
+                type="number"
+                min={0}
+                max={60}
+                value={graceMinutes}
+                onChange={(e) => setGraceMinutes(Math.max(0, Math.min(60, Number(e.target.value) || 0)))}
+              />
+            </div>
+          )}
+
           <label>Tên đề thi</label>
           <input value={title} onChange={(e) => setTitle(e.target.value)} required />
 
@@ -309,13 +400,29 @@ export default function TeacherExamCreate() {
             LaTeX (đặt trong <code>$...$</code>) hoặc hình ảnh trong file đều hiển thị chính xác. Xem README mục 8
             về cách xử lý công thức MathType.
           </p>
+          {fourPart && (
+            <p style={{ fontSize: 13 }}>
+              <b>PHẦN IV (tự luận)</b>: đặt tiêu đề "PHẦN IV. Tự luận", mỗi câu bắt đầu bằng "Câu 1 (1,0 điểm). ..." (hệ
+              thống tự đọc điểm trong ngoặc). Ngay dưới mỗi câu ghi dòng <b>"Lời giải"</b> hoặc <b>"Hướng dẫn chấm"</b>{' '}
+              rồi trình bày lời giải kèm điểm từng bước (VD: "Tính đúng Δ = 1: 0,25đ") — AI dựa vào đó để chấm.
+            </p>
+          )}
           <input type="file" accept=".docx" onChange={handleUploadWord} />
           {parsing && <p>Đang xử lý file...</p>}
           {parseNotice && <div className="explanation">{parseNotice}</div>}
-          <button type="button" className="btn secondary" onClick={addManualQuestion}>
-            + Thêm câu hỏi thủ công
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button type="button" className="btn secondary" onClick={addManualQuestion}>
+              + Thêm câu hỏi thủ công
+            </button>
+            {fourPart && (
+              <button type="button" className="btn secondary" onClick={addEssayQuestion}>
+                + Thêm câu tự luận (Phần IV)
+              </button>
+            )}
+          </div>
         </div>
+
+        <ExamPointsSummary questions={questions} fourPart={fourPart} />
 
         <div className="card">
           <h2>3. Biên soạn câu hỏi ({questions.length})</h2>
@@ -366,10 +473,11 @@ export default function TeacherExamCreate() {
                 <option value="mcq">Trắc nghiệm 4 đáp án</option>
                 <option value="true_false">Đúng / Sai (4 ý)</option>
                 <option value="short_answer">Trả lời ngắn</option>
+                <option value="essay">Tự luận (học sinh tải ảnh bài làm)</option>
               </select>
 
               <label>Điểm câu này</label>
-              <input type="number" step={0.05} value={q.points} onChange={(e) => updateQuestion(q.key, { points: Number(e.target.value) })} />
+              <input type="number" step={0.05} min={0} value={q.points} onChange={(e) => updateQuestion(q.key, { points: Number(e.target.value) })} />
 
               {q.part === 'mcq' && (
                 <>
@@ -439,7 +547,11 @@ export default function TeacherExamCreate() {
                 </>
               )}
 
-              <label>Lời giải chi tiết (hiển thị cho học sinh sau khi nộp bài)</label>
+              <label>
+                {q.part === 'essay'
+                  ? 'Lời giải + hướng dẫn chấm (ghi điểm từng bước — AI chấm theo phần này; học sinh xem sau khi nộp)'
+                  : 'Lời giải chi tiết (hiển thị cho học sinh sau khi nộp bài)'}
+              </label>
               <textarea
                 rows={3}
                 value={q.explanation_html}

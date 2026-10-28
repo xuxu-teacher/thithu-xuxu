@@ -1,6 +1,8 @@
 -- ============================================================
 -- SCHEMA CHO HỆ THỐNG THI THỬ TRỰC TUYẾN
 -- Chạy toàn bộ file này trong Supabase SQL Editor (Project > SQL Editor)
+-- QUAN TRỌNG: sau khi chạy file này, chạy tiếp supabase/schema_essay.sql (đề 4 phần,
+-- chấm tự luận bằng AI) — file đó ghi đè các hàm làm bài/nộp bài bằng bản mới.
 -- ============================================================
 
 create extension if not exists "uuid-ossp";
@@ -488,6 +490,9 @@ language sql security definer as $$
   where a.student_id = p_student_id and a.status = 'submitted' and a.score is not null
   order by e.wave_number asc;
 $$;
+-- drop trước: schema_essay.sql đổi kiểu trả về của hàm này (thêm cột hạn giờ).
+-- LƯU Ý: nếu chạy lại file này, PHẢI chạy lại schema_essay.sql ngay sau đó.
+drop function if exists get_my_attempt(uuid, uuid);
 create or replace function get_my_attempt(p_exam_id uuid, p_student_id uuid)
 returns table (status text, answers jsonb, score numeric, submitted_at timestamptz)
 language sql security definer as $$

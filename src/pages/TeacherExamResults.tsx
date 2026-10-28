@@ -12,6 +12,8 @@ interface Row {
   submitted_at: string | null
   tab_switch_count: number
   is_catchup: boolean
+  objective_score: number | null
+  essay_score: number | null
 }
 
 const statusLabel: Record<string, string> = {
@@ -46,6 +48,8 @@ export default function TeacherExamResults() {
   const [openAt, setOpenAt] = useState('')
   const [closeAt, setCloseAt] = useState('')
   const [savingSchedule, setSavingSchedule] = useState(false)
+  const [essayCount, setEssayCount] = useState(0)
+  const [essayAttention, setEssayAttention] = useState(0)
 
   async function load() {
     const { data: e } = await supabase.from('exams').select('*').eq('id', examId).single()
@@ -55,8 +59,22 @@ export default function TeacherExamResults() {
       setCloseAt(toLocalInputValue((e as Exam).close_at))
     }
 
-    const { data: questions } = await supabase.from('questions').select('points').eq('exam_id', examId)
+    const { data: questions } = await supabase.from('questions').select('points, part').eq('exam_id', examId)
     setMaxPoints((questions || []).reduce((sum: number, q: any) => sum + Number(q.points), 0))
+    const nEssay = (questions || []).filter((q: any) => q.part === 'essay').length
+    setEssayCount(nEssay)
+    if (nEssay > 0) {
+      // Bài tự luận cần cô để ý: AI chưa chấm được / đang chờ, hoặc AI không chắc chắn
+      const { data: ea } = await supabase
+        .from('essay_answers')
+        .select('status, needs_review, teacher_score')
+        .eq('exam_id', examId)
+      setEssayAttention(
+        (ea || []).filter(
+          (x: any) => x.status === 'pending' || x.status === 'error' || (x.needs_review && x.teacher_score === null),
+        ).length,
+      )
+    }
 
     const { data: students } = await supabase
       .from('students')
@@ -65,7 +83,7 @@ export default function TeacherExamResults() {
 
     const { data: attempts } = await supabase
       .from('attempts')
-      .select('student_id, status, score, submitted_at, tab_switch_count, is_catchup')
+      .select('student_id, status, score, submitted_at, tab_switch_count, is_catchup, objective_score, essay_score')
       .eq('exam_id', examId)
 
     const attemptMap = new Map((attempts || []).map((a: any) => [a.student_id, a]))
@@ -80,6 +98,8 @@ export default function TeacherExamResults() {
         submitted_at: a?.submitted_at ?? null,
         tab_switch_count: a?.tab_switch_count ?? 0,
         is_catchup: a?.is_catchup ?? false,
+        objective_score: a?.objective_score ?? null,
+        essay_score: a?.essay_score ?? null,
       }
     })
     setRows(merged)
@@ -140,7 +160,12 @@ export default function TeacherExamResults() {
             <h2>{exam.title} — Đợt #{exam.wave_number}</h2>
             <p style={{ fontSize: 13 }}>Tổng điểm đề: {maxPoints} · Đã nộp: {submittedScores.length}/{rows.length}</p>
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {essayCount > 0 && (
+              <Link to={`/teacher/exams/${examId}/essays`} className="btn accent">
+                ✍️ Chấm tự luận{essayAttention > 0 ? ` (${essayAttention} bài cần xem)` : ''}
+              </Link>
+            )}
             <Link to={`/teacher/exams/${examId}/edit`} className="btn secondary">✏️ Sửa đề (câu hỏi)</Link>
             <button className="btn danger" onClick={handleDeleteExam}>🗑 Xóa đề thi</button>
           </div>
@@ -236,6 +261,7 @@ export default function TeacherExamResults() {
               <th>Họ và tên</th>
               <th>Trạng thái</th>
               <th>Điểm (thang 10)</th>
+              {essayCount > 0 && <th>TN / Tự luận</th>}
               <th>Rời tab</th>
               <th>Thời gian nộp</th>
             </tr>
@@ -252,6 +278,11 @@ export default function TeacherExamResults() {
                   {r.is_catchup && <span className="badge warn" style={{ marginLeft: 4 }}>làm bù</span>}
                 </td>
                 <td>{r.score !== null ? toScale10(r.score, maxPoints) : '-'}</td>
+                {essayCount > 0 && (
+                  <td>
+                    {r.status === 'submitted' ? `${r.objective_score ?? '-'} / ${r.essay_score ?? 0}` : '-'}
+                  </td>
+                )}
                 <td>
                   {r.tab_switch_count > 0 ? (
                     <span className={`badge ${r.tab_switch_count >= CHEAT_THRESHOLD ? 'wrong' : 'warn'}`}>{r.tab_switch_count} lần</span>

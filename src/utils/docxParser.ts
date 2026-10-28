@@ -7,8 +7,10 @@ import { MCQOption, ParsedImage, QuestionPart, TrueFalseOption } from '../types'
  * Port lại từ bộ parser "taodeword" (v10) — đọc trực tiếp XML bên trong file
  * .docx (không qua mammoth.js) nên giữ được nhiều thông tin định dạng hơn:
  *
- *  - Tự tách 3 phần đề thi: PHẦN 1 (trắc nghiệm), PHẦN 2 (đúng/sai 4 ý),
- *    PHẦN 3 (trả lời ngắn) — theo các tiêu đề thường dùng trong đề thi VN.
+ *  - Tự tách 4 phần đề thi: PHẦN 1 (trắc nghiệm), PHẦN 2 (đúng/sai 4 ý),
+ *    PHẦN 3 (trả lời ngắn), PHẦN 4 (tự luận — đề khối 10, 11) — theo các tiêu
+ *    đề thường dùng trong đề thi VN. Câu tự luận tự nhận điểm qua "(1,0 điểm)"
+ *    và nhận lời giải/hướng dẫn chấm sau dòng "Lời giải" / "Hướng dẫn chấm".
  *  - Tự nhận đáp án đúng của câu trắc nghiệm qua chữ "Chọn A/B/C/D" trong lời
  *    giải, HOẶC qua việc GẠCH CHÂN đáp án đúng ngay trong Word.
  *  - Tự nhận các ý đúng của câu Đúng/Sai qua việc GẠCH CHÂN ý đó trong Word —
@@ -60,7 +62,7 @@ interface ParagraphData {
   underlinedSegments: string[]
 }
 
-type RawQType = 'multiple_choice' | 'true_false' | 'short_answer' | 'writing'
+type RawQType = 'multiple_choice' | 'true_false' | 'short_answer' | 'writing' | 'essay'
 
 interface RawOption {
   letter: string
@@ -70,7 +72,7 @@ interface RawOption {
 
 interface RawQuestion {
   number: number
-  part: 1 | 2 | 3
+  part: 1 | 2 | 3 | 4
   type: RawQType
   text: string
   options: RawOption[]
@@ -78,6 +80,7 @@ interface RawQuestion {
   solution: string
   images: ParsedImage[]
   solutionImages: ParsedImage[]
+  points?: number // câu tự luận: điểm đọc từ "(1,0 điểm)"
 }
 
 // ============================================================
@@ -316,17 +319,20 @@ function extractParagraphsRaw(
     while ((rm = runRe.exec(pXml)) !== null) {
       const runXml = rm[0]
       const rPrBlock = runXml.match(/<w:rPr\b[\s\S]*?<\/w:rPr>/)?.[0] ?? ''
-      const isUnderlined = /<w:u\b/.test(rPrBlock)
+      // <w:u w:val="none"/> nghĩa là TẮT gạch chân (Word ghi khi bỏ gạch chân khỏi chữ có sẵn kiểu)
+      const isUnderlined = /<w:u\b(?![^>]*w:val="none")/.test(rPrBlock)
 
+      // Đọc chữ, dấu Tab, xuống dòng THEO ĐÚNG THỨ TỰ trong run. Trước đây Tab/xuống dòng
+      // luôn bị dồn xuống cuối run -> "A. 1<Tab>B. 4" thành "A. 1B. 4" (không tách được phương án).
       let runText = ''
-      const wtRe = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g
       let wm: RegExpExecArray | null
-      while ((wm = wtRe.exec(runXml)) !== null) runText += decodeXmlEntities(wm[1])
-      const mtRe = /<m:t\b[^>]*>([\s\S]*?)<\/m:t>/g
-      while ((wm = mtRe.exec(runXml)) !== null) runText += wm[1]
-
-      if (/<w:tab\b/.test(runXml)) runText += '\t'
-      if (/<(?:w:br|w:cr)\b/.test(runXml)) runText += '\n'
+      const tokRe = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>|<m:t\b[^>]*>([\s\S]*?)<\/m:t>|<w:tab\b[^>]*\/>|<w:(?:br|cr)\b[^>]*\/>/g
+      while ((wm = tokRe.exec(runXml)) !== null) {
+        if (wm[1] !== undefined) runText += decodeXmlEntities(wm[1])
+        else if (wm[2] !== undefined) runText += wm[2]
+        else if (wm[0].startsWith('<w:tab')) runText += '\t'
+        else runText += '\n'
+      }
 
       const oleM = runXml.match(/<o:OLEObject\b[^>]+r:id="(rId\d+)"/)
       if (oleM) {
@@ -374,28 +380,50 @@ function extractParagraphsRaw(
 // NHẬN DIỆN RANH GIỚI PHẦN 1 / 2 / 3
 // ============================================================
 function detectSections(paragraphs: ParagraphData[]) {
-  const info = { part1Start: -1, part2Start: -1, part3Start: -1 }
   const p1 = [/PHẦN\s*1/i, /PHAN\s*1/i, /PHẦN\s+I[.\s]/i, /I\.\s*TRẮC\s*NGHIỆM/i, /I\.\s*TRAC\s*NGHIEM/i]
   const p2 = [/PHẦN\s*2/i, /PHAN\s*2/i, /PHẦN\s+II[.\s]/i, /II\.\s*ĐÚNG\s*SAI/i, /ĐÚNG\s*SAI/i, /DUNG\s*SAI/i]
   const p3 = [/PHẦN\s*3/i, /PHAN\s*3/i, /PHẦN\s+III[.\s]/i, /III\.\s*TRẢ\s*LỜI/i, /TRẢ\s*LỜI\s*NGẮN/i, /TRA\s*LOI\s*NGAN/i]
+  // Phần 4 chỉ nhận ở ĐẦU đoạn (tránh nhầm chữ "tự luận" nằm giữa câu văn)
+  const p4 = [/^\s*PH(?:Ầ|A)N\s*(?:4|IV)\b/i, /^\s*IV\s*[.:)]\s*T(?:Ự|U)\s*LU(?:Ậ|A)N/i, /^\s*T(?:Ự|U)\s*LU(?:Ậ|A)N\s*(?:[(:.]|$)/i]
 
+  let part1Start = -1
+  let part2Start = -1
+  let part3Start = -1
+  let part4Start = -1
   for (let i = 0; i < paragraphs.length; i++) {
     const t = paragraphs[i].text
-    if (info.part1Start === -1 && p1.some((re) => re.test(t))) info.part1Start = i
-    if (info.part2Start === -1 && i > info.part1Start && p2.some((re) => re.test(t))) info.part2Start = i
-    if (info.part3Start === -1 && i > Math.max(info.part1Start, info.part2Start) && p3.some((re) => re.test(t))) info.part3Start = i
+    if (part1Start === -1 && p1.some((re) => re.test(t))) part1Start = i
+    if (part2Start === -1 && i > part1Start && p2.some((re) => re.test(t))) part2Start = i
+    if (part3Start === -1 && i > Math.max(part1Start, part2Start) && p3.some((re) => re.test(t))) part3Start = i
+    if (part4Start === -1 && i > Math.max(part1Start, part2Start, part3Start) && p4.some((re) => re.test(t))) part4Start = i
   }
-  if (info.part1Start === -1) info.part1Start = 0
-  if (info.part2Start === -1) info.part2Start = paragraphs.length
-  if (info.part3Start === -1) info.part3Start = paragraphs.length
-  return info
+  if (part1Start === -1) part1Start = 0
+
+  // Phần nào vắng mặt -> rỗng; mỗi phần kết thúc ở đầu phần KẾ TIẾP có mặt
+  // (trước đây thiếu Phần 2 thì Phần 1 "nuốt" luôn cả Phần 3).
+  const n = paragraphs.length
+  const starts = [part1Start, part2Start, part3Start, part4Start]
+  const endOf = (k: number) => {
+    for (let j = k + 1; j < starts.length; j++) if (starts[j] !== -1) return starts[j]
+    return n
+  }
+  const range = (k: number) => (starts[k] === -1 ? { start: n, end: n } : { start: starts[k], end: endOf(k) })
+  return { part1: range(0), part2: range(1), part3: range(2), part4: range(3) }
 }
 
 // ============================================================
 // PHÂN TÍCH ĐÁP ÁN A/B/C/D — an toàn với công thức LaTeX bên trong
 // ============================================================
-function findOptionMarkers(text: string, startLetter: 'A' | 'C' = 'A') {
-  const letters = startLetter === 'A' ? ['A', 'B', 'C', 'D'] : ['C', 'D']
+const OPTION_LETTERS = ['A', 'B', 'C', 'D']
+
+/**
+ * Tìm các mốc "A." "B." "C." "D." liên tiếp trên CÙNG 1 dòng (bỏ qua chữ nằm trong $...$).
+ * Sửa lỗi cũ: regex kiểm tra ký tự đứng trước bị viết thừa dấu "]" nên không bao giờ khớp
+ * -> 4 phương án viết trên 1 dòng bị dồn hết vào phương án A. Chỉ nhận chữ IN HOA để
+ * tránh nhầm với ý a), b) hoặc tên điểm viết thường.
+ */
+function findOptionMarkers(text: string, startLetter: string = 'A') {
+  const letters = OPTION_LETTERS.slice(Math.max(0, OPTION_LETTERS.indexOf(startLetter)))
   const result: Array<{ markerStart: number; contentStart: number }> = []
   let inDollar = false
   let letterIdx = 0
@@ -404,8 +432,8 @@ function findOptionMarkers(text: string, startLetter: 'A' | 'C' = 'A') {
     if (text[i] === '$' && (i === 0 || text[i - 1] !== '\\')) inDollar = !inDollar
     if (!inDollar && letterIdx < letters.length) {
       const letter = letters[letterIdx]
-      const charMatch = text[i].toUpperCase() === letter
-      const prevOk = i === 0 || /[\s$.)\\]]/.test(text[i - 1])
+      const charMatch = text[i] === letter
+      const prevOk = i === 0 || /[\s$.)\]]/.test(text[i - 1])
       const next = i + 1 < text.length ? text[i + 1] : ''
       const nextOk = next === '.' || next === ')'
       if (charMatch && prevOk && nextOk) {
@@ -417,28 +445,33 @@ function findOptionMarkers(text: string, startLetter: 'A' | 'C' = 'A') {
       }
     }
   }
-  return result.length === letters.length ? result : null
+  return result
 }
 
+/**
+ * Dòng chứa từ 2 phương án trở lên ("A. .. B. .. C. .. D. .." hoặc 2 dòng "A. .. B. .." /
+ * "C. .. D. .."). Trả về null nếu dòng chỉ có 1 phương án hoặc có phương án rỗng.
+ */
 function parseSingleLineOptions(text: string): RawOption[] | null {
   const t = text.trim()
-  if (!/^A[.)]/i.test(t)) return null
-  const markers = findOptionMarkers(t, 'A')
-  if (!markers || markers.length !== 4) return null
-  const letters = ['A', 'B', 'C', 'D']
-  const opts: RawOption[] = []
-  for (let i = 0; i < 4; i++) {
-    const start = markers[i].contentStart
-    const end = i < 3 ? markers[i + 1].markerStart : t.length
-    opts.push({ letter: letters[i], text: t.slice(start, end).trim().replace(/\.\s*$/, '').trim() })
-  }
-  return opts.some((o) => o.text !== '') ? opts : null
+  const m = t.match(/^([A-D])\s*[.)]/)
+  if (!m) return null
+  const markers = findOptionMarkers(t, m[1])
+  if (markers.length < 2) return null
+  const letters = OPTION_LETTERS.slice(OPTION_LETTERS.indexOf(m[1]))
+  const opts: RawOption[] = markers.map((mk, i) => ({
+    letter: letters[i],
+    text: t
+      .slice(mk.contentStart, i < markers.length - 1 ? markers[i + 1].markerStart : t.length)
+      .trim()
+      .replace(/\.\s*$/, '')
+      .trim(),
+  }))
+  return opts.every((o) => o.text !== '') ? opts : null
 }
 
 function isSingleLineOptionPara(text: string): boolean {
-  if (!/^A[.)]/i.test(text.trim())) return false
-  const markers = findOptionMarkers(text.trim(), 'A')
-  return markers !== null && markers.length >= 2
+  return parseSingleLineOptions(text) !== null
 }
 
 // ============================================================
@@ -525,9 +558,24 @@ function parsePart1(paragraphs: ParagraphData[], startIdx: number, endIdx: numbe
       if (q.options.length === 0 && contentBuffer.length > 0) { q.text = contentBuffer.join(' ').trim(); contentBuffer = [] }
       const opts = parseSingleLineOptions(text)
       if (opts) {
-        q.options = opts
-        startedOptions = true; currentOptionIdx = opts.length - 1
-        if (para.hasUnderline) for (const o of opts) if (o.text) currentUnderlinedLetters.push(o.letter)
+        for (const o of opts) if (!q.options.some((x) => x.letter === o.letter)) q.options.push(o)
+        startedOptions = true; currentOptionIdx = q.options.length - 1
+        // Gạch chân trên dòng chứa cả 4 phương án: xác định đúng phương án được gạch
+        // (trước đây đẩy cả A, B, C, D vào -> luôn nhận nhầm đáp án A).
+        if (para.hasUnderline) {
+          const segs = para.underlinedSegments.map((x) => x.replace(/<\/?u>/g, '').trim()).filter(Boolean)
+          let hit = false
+          for (const seg of segs) {
+            const m = seg.match(/^([A-D])\s*(?:[.)]|$)/i)
+            if (m) { currentUnderlinedLetters.push(m[1].toUpperCase()); hit = true }
+          }
+          if (!hit) {
+            for (const seg of segs) {
+              const o = opts.find((op) => op.text && (op.text === seg || (seg.length >= 2 && op.text.includes(seg))))
+              if (o) { currentUnderlinedLetters.push(o.letter); hit = true; break }
+            }
+          }
+        }
         attachImages(q, para.imageRIds)
         continue
       }
@@ -738,6 +786,109 @@ function parsePart3(paragraphs: ParagraphData[], startIdx: number, endIdx: numbe
 }
 
 // ============================================================
+// PHẦN 4: TỰ LUẬN (đề 4 phần khối 10, 11)
+// ============================================================
+/** Đọc điểm từ "(1,0 điểm)", "(1 đ)", "(0.75điểm)"... — trả về undefined nếu không có. */
+export function extractEssayPoints(text: string): number | undefined {
+  const m = text.match(/\(\s*(\d+(?:[.,]\d+)?)\s*(?:điểm|diem|đ)\s*\)/i)
+  if (!m) return undefined
+  const v = Number(m[1].replace(',', '.'))
+  return Number.isFinite(v) && v > 0 && v <= 10 ? v : undefined
+}
+
+function parsePart4(paragraphs: ParagraphData[], startIdx: number, endIdx: number, images: ParsedImage[]): RawQuestion[] {
+  if (startIdx < 0 || startIdx >= paragraphs.length) return []
+  const questions: RawQuestion[] = []
+  let currentQ: RawQuestion | null = null
+  let inSolution = false
+  let contentBuffer: string[] = []
+  let solutionBuffer: string[] = []
+
+  // "Câu 1.", "Câu 1:", "Câu 1 (1,0 điểm).", "Bài 2 (1 điểm)", "Câu 3" ...
+  const qPattern = /^(?:C(?:âu|au)|B(?:ài|ai))\s*(\d+)\s*(\([^)]*\))?\s*[.:]?\s*(.*)$/i
+  const SECTION_RE = /^\s*PH(?:Ầ|A)N\s*(?:\d|[IV]+)\b|^\s*IV\s*[.:)]\s*T(?:Ự|U)\s*LU(?:Ậ|A)N|^\s*T(?:Ự|U)\s*LU(?:Ậ|A)N\s*(?:[(:.]|$)/i
+  const SOLUTION_RE = /^\s*(?:L(?:ời|oi)\s*gi(?:ải|ai)|H(?:ướng|uong)\s*d(?:ẫn|an)(?:\s*ch(?:ấm|am))?|(?:Đ|D)áp\s*(?:án|an)|B(?:ài|ai)\s*gi(?:ải|ai))\b\s*[.:]?/i
+
+  function attach(target: ParsedImage[], rIds: string[]) {
+    for (const rId of rIds) {
+      const img = images.find((im) => im.rId === rId)
+      if (img && !target.find((im) => im.id === img.id)) target.push(img)
+    }
+  }
+
+  function flush() {
+    if (!currentQ) return
+    currentQ.text = contentBuffer.join('\n').trim()
+    currentQ.solution = solutionBuffer.join('\n').trim()
+    if (currentQ.text || currentQ.images.length > 0) questions.push(currentQ)
+  }
+
+  for (let i = startIdx; i < endIdx; i++) {
+    const para = paragraphs[i]
+    const text = para.text
+    if (!text && para.imageRIds.length === 0) continue
+    if (!currentQ && SECTION_RE.test(text)) continue
+    if (currentQ && SECTION_RE.test(text) && !inSolution) continue
+
+    const qM = text.match(qPattern)
+    if (qM && currentQ && questions.concat(currentQ).some((x) => x.number === parseInt(qM[1]))) {
+      // Số câu đã xuất hiện -> đây là phần "Hướng dẫn chấm" gom ở cuối đề (bảng Câu | Nội dung | Điểm):
+      // ghép vào lời giải của đúng câu đó thay vì tạo câu trùng.
+      flush()
+      const target = questions.find((x) => x.number === parseInt(qM[1]))
+      if (target) {
+        questions.splice(questions.indexOf(target), 1)
+        currentQ = target
+        contentBuffer = target.text ? [target.text] : []
+        solutionBuffer = target.solution ? [target.solution] : []
+        inSolution = true
+        const rest = `${qM[2] || ''} ${qM[3] || ''}`.trim()
+        if (rest) solutionBuffer.push(rest)
+        attach(target.solutionImages, para.imageRIds)
+        continue
+      }
+    }
+    if (qM) {
+      flush()
+      const head = `${qM[2] || ''} ${qM[3] || ''}`
+      currentQ = {
+        number: parseInt(qM[1]), part: 4, type: 'essay',
+        text: '', options: [], correctAnswer: null, solution: '', images: [], solutionImages: [],
+        points: extractEssayPoints(head),
+      }
+      inSolution = false
+      // Bỏ "(1,0 điểm)" ở đầu nội dung — điểm đã đọc vào ô "Điểm câu này"
+      const rest = (qM[3] || '').trim().replace(/^\(\s*\d+(?:[.,]\d+)?\s*(?:điểm|diem|đ)\s*\)\s*[.:]?\s*/i, '')
+      contentBuffer = rest ? [rest] : []
+      solutionBuffer = []
+      attach(currentQ.images, para.imageRIds)
+      continue
+    }
+    if (!currentQ) continue
+    const q = currentQ
+
+    if (!inSolution && SOLUTION_RE.test(text)) {
+      inSolution = true
+      const rest = text.replace(SOLUTION_RE, '').trim()
+      if (rest) solutionBuffer.push(rest)
+      attach(q.solutionImages, para.imageRIds)
+      continue
+    }
+
+    if (inSolution) {
+      if (text) solutionBuffer.push(text)
+      attach(q.solutionImages, para.imageRIds)
+    } else {
+      if (text && !/^H(?:ình|inh)\s*\d+\s*$/i.test(text)) contentBuffer.push(text)
+      attach(q.images, para.imageRIds)
+    }
+  }
+  flush()
+  questions.sort((a, b) => a.number - b.number)
+  return questions
+}
+
+// ============================================================
 // GHÉP ẢNH VÀO HTML (base64 inline, không bao giờ vỡ link)
 // ============================================================
 function imagesToHtml(images: ParsedImage[]): string {
@@ -796,6 +947,18 @@ function rawToDraft(q: RawQuestion, index: number): DraftQuestionData {
       correct_answer: '',
       explanation_html: explanationHtml, points: 1,
       needsReview: !options.some((o) => o.correct) || hasMathIssue,
+    }
+  }
+
+  if (q.type === 'essay') {
+    const hasMathIssue = detectMathIssues(contentHtml) || detectMathIssues(explanationHtml)
+    return {
+      key: `q_${index}`, order_index: index + 1, part: 'essay',
+      content_html: contentHtml, options: [],
+      correct_answer: '',
+      explanation_html: explanationHtml, points: q.points ?? 1,
+      // Thiếu hướng dẫn chấm hoặc không đọc được điểm -> GV nên rà lại (AI chấm dựa vào hướng dẫn chấm)
+      needsReview: !q.solution.trim() || q.points === undefined || hasMathIssue,
     }
   }
 
@@ -927,13 +1090,14 @@ export async function parseWordExam(file: File): Promise<ParseWordResult> {
   if (!documentXml) throw new Error('Không tìm thấy document.xml — file Word có thể bị hỏng.')
 
   const paragraphs = extractParagraphsRaw(documentXml, oleLatexMap)
-  const sectionInfo = detectSections(paragraphs)
+  const sec = detectSections(paragraphs)
 
-  const part1 = parsePart1(paragraphs, sectionInfo.part1Start, sectionInfo.part2Start, images)
-  const part2 = parsePart2(paragraphs, sectionInfo.part2Start, sectionInfo.part3Start, images)
-  const part3 = parsePart3(paragraphs, sectionInfo.part3Start, paragraphs.length, images)
+  const part1 = parsePart1(paragraphs, sec.part1.start, sec.part1.end, images)
+  const part2 = parsePart2(paragraphs, sec.part2.start, sec.part2.end, images)
+  const part3 = parsePart3(paragraphs, sec.part3.start, sec.part3.end, images)
+  const part4 = parsePart4(paragraphs, sec.part4.start, sec.part4.end, images)
 
-  const all = [...part1, ...part2, ...part3]
+  const all = [...part1, ...part2, ...part3, ...part4]
   const questions = all.map((q, i) => rawToDraft(q, i))
 
   return {

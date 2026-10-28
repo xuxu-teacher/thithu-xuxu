@@ -58,7 +58,8 @@ export default function TeacherQuestionBankUpload() {
         const file = list[i]
         setProgressNote(`Đang đọc file ${i + 1}/${list.length}: ${file.name}...`)
         const result = await parseWordExam(file)
-        const withKeys = result.questions.map((q) => ({ ...q, key: uuid() }))
+        // Kho câu hỏi chưa hỗ trợ câu tự luận (Phần IV) -> bỏ qua
+        const withKeys = result.questions.filter((q) => q.part !== 'essay').map((q) => ({ ...q, key: uuid() }))
 
         if (cancelRef.current) break
         setProgressNote(`Đang nhận diện khối lớp/chủ đề/mức độ cho ${withKeys.length} câu trong ${file.name}...`)

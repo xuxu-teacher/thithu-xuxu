@@ -18,11 +18,31 @@ const MINISTRY_RATIO: Record<number, number> = {
   4: 1.0,
 }
 
+/**
+ * So sánh đáp án trả lời ngắn — GIỐNG HỆT hàm sa_equal trong schema_essay.sql
+ * (máy chủ chấm bằng hàm đó, ở đây chỉ để hiển thị lại kết quả từng câu):
+ * bỏ khoảng trắng, không phân biệt hoa/thường, dấu phẩy thập phân = dấu chấm,
+ * dấu trừ unicode = '-', số so theo giá trị (2,50 = 2,5), đáp án trống luôn sai.
+ */
+export function normalizeShortAnswer(s: string): string {
+  return s.replace(/,/g, '.').replace(/[−–]/g, '-').replace(/\s+/g, '').toLowerCase()
+}
+
+export function shortAnswerEqual(a: string, b: string): boolean {
+  const na = normalizeShortAnswer(a || '')
+  const nb = normalizeShortAnswer(b || '')
+  if (!na || !nb) return false
+  if (na === nb) return true
+  const numRe = /^[+-]?(\d+\.?\d*|\.\d+)$/
+  if (numRe.test(na) && numRe.test(nb)) return Number(na) === Number(nb)
+  return false
+}
+
 function countCorrectSub(options: TrueFalseOption[], answer: Record<string, boolean> | undefined) {
   if (!answer) return { correct: 0, total: options.length }
   let correct = 0
   for (const opt of options) {
-    if (answer[opt.key] === opt.correct) correct++
+    if (typeof answer[opt.key] === 'boolean' && answer[opt.key] === !!opt.correct) correct++
   }
   return { correct, total: options.length }
 }
@@ -40,9 +60,11 @@ export function scoreQuestion(
 
   if (q.part === 'short_answer') {
     if (!answer || typeof answer !== 'string') return 0
-    const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ')
-    return norm(answer) === norm(q.correct_answer || '') ? q.points : 0
+    return shortAnswerEqual(answer, q.correct_answer || '') ? q.points : 0
   }
+
+  // Tự luận: điểm do AI/giáo viên chấm riêng (bảng essay_answers), không chấm ở đây.
+  if (q.part === 'essay') return 0
 
   // true_false
   const options = (q.options as TrueFalseOption[]) || []

@@ -7,6 +7,8 @@ import { handlePasteImage, fileToImgTag } from '../utils/imagePaste'
 import { Exam, MCQOption, Question, QuestionPart, ScoringMethod, TrueFalseOption } from '../types'
 import MathRenderer from '../components/MathRenderer'
 import { exportExamToWord, downloadBlob } from '../utils/exportExamToWord'
+import ExamPointsSummary from '../components/ExamPointsSummary'
+import { DEFAULT_POINTS, hasEssay } from '../utils/examParts'
 
 interface DraftQuestion extends DraftQuestionData {
   dbId: string | null // id thật trong bảng questions nếu là câu đã có sẵn — null nếu là câu mới thêm khi sửa
@@ -55,6 +57,8 @@ export default function TeacherExamEdit() {
   const [onlyFlagged, setOnlyFlagged] = useState(false)
   const [scrollToKey, setScrollToKey] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
+  const [graceMinutes, setGraceMinutes] = useState(10)
+  const examHasEssay = hasEssay(questions)
 
   useEffect(() => {
     if (!previewMode && scrollToKey) {
@@ -104,6 +108,7 @@ export default function TeacherExamEdit() {
         setDuration((e as Exam).duration_minutes)
         setScoringMethod((e as Exam).scoring_method)
         setRequiresPrev((e as Exam).requires_previous_wave)
+        setGraceMinutes((e as Exam).essay_grace_minutes ?? 10)
       }
       setQuestions(((qs as Question[]) || []).map(questionToDraft))
       setLoading(false)
@@ -154,6 +159,24 @@ export default function TeacherExamEdit() {
     ])
   }
 
+  function addEssayQuestion() {
+    setQuestions((prev) => [
+      ...prev,
+      {
+        key: uuid(),
+        dbId: null,
+        order_index: prev.length + 1,
+        part: 'essay',
+        content_html: 'Nhập đề bài tự luận...',
+        options: [],
+        correct_answer: '',
+        explanation_html: '',
+        points: 1,
+        needsReview: false,
+      },
+    ])
+  }
+
   function updateQuestion(key: string, patch: Partial<DraftQuestion>) {
     setQuestions((prev) => prev.map((q) => (q.key === key ? { ...q, ...patch } : q)))
   }
@@ -162,7 +185,8 @@ export default function TeacherExamEdit() {
     updateQuestion(key, {
       part,
       options: part === 'mcq' ? emptyMcq() : part === 'true_false' ? emptyTF() : [],
-      correct_answer: '',
+      correct_answer: part === 'mcq' ? 'A' : '',
+      points: DEFAULT_POINTS[part],
       needsReview: false,
     })
   }
@@ -177,6 +201,8 @@ export default function TeacherExamEdit() {
     e.preventDefault()
     setError(null)
     if (questions.length === 0) return setError('Đề thi cần ít nhất 1 câu hỏi.')
+    const badPoint = questions.findIndex((q) => !(Number(q.points) > 0))
+    if (badPoint >= 0) return setError(`Câu ${badPoint + 1} chưa có điểm (điểm phải lớn hơn 0).`)
     setSaving(true)
     try {
       const { error: examErr } = await supabase
@@ -187,6 +213,7 @@ export default function TeacherExamEdit() {
           duration_minutes: duration,
           scoring_method: scoringMethod,
           requires_previous_wave: requiresPrev,
+          ...(examHasEssay ? { essay_grace_minutes: graceMinutes } : {}),
         })
         .eq('id', examId)
       if (examErr) throw examErr
@@ -208,8 +235,8 @@ export default function TeacherExamEdit() {
             order_index: questions.indexOf(q) + 1,
             part: q.part,
             content_html: q.content_html,
-            options: q.part === 'short_answer' ? null : q.options,
-            correct_answer: q.part === 'true_false' ? null : q.correct_answer,
+            options: q.part === 'short_answer' || q.part === 'essay' ? null : q.options,
+            correct_answer: q.part === 'true_false' || q.part === 'essay' ? null : q.correct_answer,
             explanation_html: q.explanation_html,
             points: q.points,
           })
@@ -225,8 +252,8 @@ export default function TeacherExamEdit() {
           order_index: questions.indexOf(q) + 1,
           part: q.part,
           content_html: q.content_html,
-          options: q.part === 'short_answer' ? null : q.options,
-          correct_answer: q.part === 'true_false' ? null : q.correct_answer,
+          options: q.part === 'short_answer' || q.part === 'essay' ? null : q.options,
+          correct_answer: q.part === 'true_false' || q.part === 'essay' ? null : q.correct_answer,
           explanation_html: q.explanation_html,
           points: q.points,
         }))
@@ -323,6 +350,9 @@ export default function TeacherExamEdit() {
                     </div>
                   )}
                   {q.part === 'short_answer' && <p>Đáp án đúng: <b>{q.correct_answer || '(chưa nhập)'}</b></p>}
+                  {q.part === 'essay' && (
+                    <p style={{ fontSize: 13 }}>✍️ Tự luận — học sinh tải ảnh bài làm, AI chấm theo hướng dẫn chấm.</p>
+                  )}
                   {q.explanation_html && (
                     <div className="explanation">
                       <b>Lời giải:</b>
@@ -358,6 +388,18 @@ export default function TeacherExamEdit() {
               <input type="checkbox" style={{ width: 'auto', marginBottom: 0 }} checked={requiresPrev} onChange={(e) => setRequiresPrev(e.target.checked)} />
               Yêu cầu học sinh phải hoàn thành đợt thi trước mới được thi đợt này.
             </label>
+            {examHasEssay && (
+              <>
+                <label>Thời gian cộng thêm để tải ảnh bài tự luận sau khi hết giờ (phút)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={60}
+                  value={graceMinutes}
+                  onChange={(e) => setGraceMinutes(Math.max(0, Math.min(60, Number(e.target.value) || 0)))}
+                />
+              </>
+            )}
             <p style={{ fontSize: 12.5, color: 'var(--muted)' }}>
               Muốn đổi giờ mở/đóng cổng thi? Vào trang "Kết quả" của đề này để chỉnh (có thể đổi bất cứ lúc nào).
             </p>
@@ -368,10 +410,17 @@ export default function TeacherExamEdit() {
             <input type="file" accept=".docx" onChange={handleUploadWord} />
             {parsing && <p>Đang xử lý file...</p>}
             {parseNotice && <div className="explanation">{parseNotice}</div>}
-            <button type="button" className="btn secondary" onClick={addManualQuestion}>
-              + Thêm câu hỏi thủ công
-            </button>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="btn secondary" onClick={addManualQuestion}>
+                + Thêm câu hỏi thủ công
+              </button>
+              <button type="button" className="btn secondary" onClick={addEssayQuestion}>
+                + Thêm câu tự luận (Phần IV)
+              </button>
+            </div>
           </div>
+
+          <ExamPointsSummary questions={questions} fourPart={examHasEssay} />
 
           <div className="card">
             <h2>Câu hỏi ({questions.length})</h2>
@@ -421,10 +470,11 @@ export default function TeacherExamEdit() {
                   <option value="mcq">Trắc nghiệm 4 đáp án</option>
                   <option value="true_false">Đúng / Sai (4 ý)</option>
                   <option value="short_answer">Trả lời ngắn</option>
+                  <option value="essay">Tự luận (học sinh tải ảnh bài làm)</option>
                 </select>
 
                 <label>Điểm câu này</label>
-                <input type="number" step={0.05} value={q.points} onChange={(e) => updateQuestion(q.key, { points: Number(e.target.value) })} />
+                <input type="number" step={0.05} min={0} value={q.points} onChange={(e) => updateQuestion(q.key, { points: Number(e.target.value) })} />
 
                 {q.part === 'mcq' && (
                   <>
@@ -492,7 +542,11 @@ export default function TeacherExamEdit() {
                   </>
                 )}
 
-                <label>Lời giải chi tiết</label>
+                <label>
+                  {q.part === 'essay'
+                    ? 'Lời giải + hướng dẫn chấm (ghi điểm từng bước — AI chấm theo phần này)'
+                    : 'Lời giải chi tiết'}
+                </label>
                 <textarea
                   rows={3}
                   value={q.explanation_html}

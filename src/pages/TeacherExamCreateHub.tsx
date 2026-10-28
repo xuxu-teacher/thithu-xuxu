@@ -39,6 +39,18 @@ export default function TeacherExamCreateHub() {
         </div>
 
         <div className="card" style={{ flex: 1, minWidth: 280 }}>
+          <h3>Đề 4 phần có tự luận (khối 10, 11)</h3>
+          <p style={{ fontSize: 13 }}>
+            Phần I trắc nghiệm 4 phương án · Phần II đúng/sai · Phần III trả lời ngắn · <b>Phần IV tự luận</b>: học
+            sinh làm ra giấy, chụp ảnh tải lên từ điện thoại; AI chấm, chỉ lỗi sai và cộng vào tổng điểm. Tải 1 file
+            Word có đủ 4 phần hoặc soạn trực tiếp.
+          </p>
+          <Link to={`/teacher/classes/${classId}/exams/new?format=four_part`} className="btn">
+            Tạo đề 4 phần →
+          </Link>
+        </div>
+
+        <div className="card" style={{ flex: 1, minWidth: 280 }}>
           <h3>Phần 2 — Sinh đề từ Kho câu hỏi (ma trận đề)</h3>
           <p style={{ fontSize: 13 }}>
             Dựng ma trận (chủ đề × mức độ × dạng câu × số lượng) — hoặc tải file Excel ma trận có sẵn — hệ

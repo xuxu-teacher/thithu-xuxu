@@ -1,4 +1,5 @@
-export type QuestionPart = 'mcq' | 'true_false' | 'short_answer'
+// essay: tự luận (Phần IV đề 4 phần khối 10, 11) — học sinh tải ảnh bài làm, AI chấm.
+export type QuestionPart = 'mcq' | 'true_false' | 'short_answer' | 'essay'
 export type ScoringMethod = 'equal_split' | 'ministry_partial'
 export type AttemptStatus = 'in_progress' | 'submitted' | 'missed' | 'disqualified'
 
@@ -50,6 +51,7 @@ export interface Exam {
   close_at: string
   scoring_method: ScoringMethod
   requires_previous_wave: boolean
+  essay_grace_minutes?: number // phút cộng thêm để tải ảnh Phần IV sau khi hết giờ
 }
 
 export interface ClassRoom {
@@ -234,6 +236,52 @@ export interface PracticeQuestion {
   correct_answer?: string | null
   explanation_html?: string | null
   points: number
+}
+
+// ---------- PHẦN IV TỰ LUẬN: bài làm ảnh + AI chấm ----------
+
+export type EssayStatus = 'pending' | 'grading' | 'graded' | 'error'
+
+export interface EssayStep {
+  description: string
+  max: number
+  awarded: number
+  comment?: string
+}
+
+export interface EssayError {
+  where: string
+  error: string
+  fix: string
+}
+
+export interface EssayFeedback {
+  readable?: boolean
+  transcript?: string
+  steps?: EssayStep[]
+  errors?: EssayError[]
+  comment?: string
+  confidence?: string
+}
+
+export interface EssayImage {
+  path: string
+  url: string // link xem có hạn (signed URL)
+}
+
+export interface EssayAnswerView {
+  id: string
+  question_id: string
+  student_id: string
+  images: EssayImage[]
+  status: EssayStatus
+  ai_score: number | null
+  ai_feedback: EssayFeedback | null
+  needs_review: boolean
+  error_message: string | null
+  teacher_score: number | null
+  teacher_comment: string | null
+  graded_at: string | null
 }
 
 export interface StudentSession {

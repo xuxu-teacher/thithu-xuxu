@@ -42,14 +42,19 @@ export default function TeacherPracticeExamCreate() {
     setParseNotice(null)
     try {
       const result = await parseWordExam(file)
+      // Đề thi thử tự luyện không có chấm tự luận -> bỏ qua câu Phần IV (tự luận)
+      const usable = result.questions.filter((q) => q.part !== 'essay')
+      const skippedEssay = result.questions.length - usable.length
       setQuestions((prev) => [
         ...prev,
-        ...result.questions.map((q, i) => ({ ...q, key: uuid(), order_index: prev.length + i + 1 })),
+        ...usable.map((q, i) => ({ ...q, key: uuid(), order_index: prev.length + i + 1 })),
       ])
       if (!title) setTitle(file.name.replace(/\.docx$/i, ''))
 
-      const notices: string[] = [`Đã tách được ${result.questions.length} câu hỏi từ file Word.`]
-      const needReview = result.questions.filter((q) => q.needsReview).length
+      const notices: string[] = [`Đã tách được ${usable.length} câu hỏi từ file Word.`]
+      if (skippedEssay > 0)
+        notices.push(`Bỏ qua ${skippedEssay} câu tự luận (Phần IV) — đề thi thử tự luyện chỉ dùng 3 phần trắc nghiệm.`)
+      const needReview = usable.filter((q) => q.needsReview).length
       if (needReview > 0) {
         notices.push(`${needReview} câu được đánh dấu "⚠ Cần rà lại" bên dưới — kiểm tra lại đáp án trước khi lưu.`)
       }
