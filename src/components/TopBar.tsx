@@ -25,6 +25,7 @@ function ToolsMenu() {
     { to: '/teacher/management', label: '🗂 Quản lý' },
     { to: '/teacher/word-standardize', label: '📄 Hỗ trợ Word' },
     { to: '/teacher/gan-id', label: '🏷 Gán ID đề thi' },
+    { to: '/teacher/paper-grading', label: '📷 Chấm phiếu giấy' },
   ]
 
   return (

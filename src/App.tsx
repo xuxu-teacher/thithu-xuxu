@@ -19,6 +19,8 @@ import TeacherExamCreateHub from './pages/TeacherExamCreateHub'
 import TeacherManagement from './pages/TeacherManagement'
 import TeacherWordStandardize from './pages/TeacherWordStandardize'
 import TeacherAssignId from './pages/TeacherAssignId'
+import TeacherPaperGrading from './pages/TeacherPaperGrading'
+import TeacherPaperGradingDetail from './pages/TeacherPaperGradingDetail'
 import StudentDisclosurePage from './pages/StudentDisclosurePage'
 import StudentTuitionApplication from './pages/StudentTuitionApplication'
 import TeacherExamSimilar from './pages/TeacherExamSimilar'
@@ -39,6 +41,22 @@ export default function App() {
         <Route path="/teacher/login" element={<TeacherLogin />} />
         <Route path="/student/login" element={<StudentLogin />} />
 
+        <Route
+          path="/teacher/paper-grading"
+          element={
+            <TeacherRoute>
+              <TeacherPaperGrading />
+            </TeacherRoute>
+          }
+        />
+        <Route
+          path="/teacher/paper-grading/:batchId"
+          element={
+            <TeacherRoute>
+              <TeacherPaperGradingDetail />
+            </TeacherRoute>
+          }
+        />
         <Route
           path="/teacher/dashboard"
           element={
