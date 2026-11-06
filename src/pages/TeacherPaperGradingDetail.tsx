@@ -19,13 +19,22 @@ import {
   filesToImages,
   fitAnswers,
   invalidShortKeys,
+  isBubbleSheet,
+  KeyTableItem,
   matchStudent,
   missingKeyCells,
+  nameSimilarity,
+  normMaPhach,
+  normSoPhach,
+  pdfFileToJpegs,
+  readBubbleSheet,
+  readKeyTable,
   readSheet,
   scorePaper,
   stripVN,
   tfLabel,
 } from '../utils/omr'
+import { openPrintSheets } from '../utils/printSheets'
 
 // ---------------- KIỂU DỮ LIỆU TRANG ----------------
 
@@ -55,6 +64,9 @@ interface SheetRow {
   edited_cells: CellId[]
   ai_model: string | null
   created_at: string
+  ma_phach?: string | null
+  so_phach?: string | null
+  stt?: string | null
 }
 
 type ItemStatus = 'waiting' | 'reading' | 'review' | 'saved' | 'error'
@@ -73,6 +85,8 @@ interface QueueItem {
   studentId: string // '' = chưa chọn, '__other' = không có trong danh sách
   studentName: string
   maDe: string
+  maPhach: string
+  soPhach: string
   savedId?: string
 }
 
@@ -141,7 +155,7 @@ export default function TeacherPaperGradingDetail() {
       supabase.from('paper_keys').select('id, ma_de, answers').eq('batch_id', batchId).order('ma_de'),
       supabase
         .from('paper_sheets')
-        .select('id, student_id, student_name, name_read, class_label, ma_de, answers, score, part_scores, edited_cells, ai_model, created_at')
+        .select('*')
         .eq('batch_id', batchId),
       (b as Batch).class_id
         ? supabase.from('students').select('id, full_name, student_code').eq('class_id', (b as Batch).class_id)
@@ -188,7 +202,21 @@ export default function TeacherPaperGradingDetail() {
       <p style={{ color: 'var(--muted)', marginTop: 0 }}>
         Phần 1: {cfg.n1} câu × {cfg.p1}đ · Phần 2: {cfg.n2} câu × {cfg.p2}đ (
         {cfg.tfMethod === 'ministry_partial' ? 'thang Bộ GDĐT' : 'chia đều'}) · Phần 3: {cfg.n3} câu × {cfg.p3}đ
-        {!batch.class_id && ' · Không gắn lớp (không khớp được danh sách học sinh)'}
+        {cfg.identity !== 'phach' && !batch.class_id && ' · Không gắn lớp (không khớp được danh sách học sinh)'}
+        <br />
+        Phiếu:{' '}
+        <b>
+          {cfg.sheet === 'school'
+            ? 'phiếu tô ô của trường — nhận diện bằng Mã phách + Số phách'
+            : cfg.sheet === 'class'
+              ? `phiếu tô ô do web tạo (${cfg.paper === 'A5' ? '2 phiếu/tờ A4' : '1 phiếu/tờ A4'})`
+              : 'phiếu viết tay (kiểu cũ)'}
+        </b>
+        {cfg.sheet === 'class' && (
+          <button className="btn secondary" style={{ padding: '3px 10px', fontSize: 12, marginLeft: 10 }} onClick={() => openPrintSheets(cfg, batch.title)}>
+            🖨 In / tải PDF mẫu phiếu
+          </button>
+        )}
       </p>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
         {tabBtn('key', `1. Đáp án (${keys.length} mã đề)`)}
@@ -230,10 +258,15 @@ function KeySection(props: {
   onChanged: () => Promise<void>
 }) {
   const { batchId, teacherId, cfg, keys, sheets, onChanged } = props
+  const bubble = isBubbleSheet(cfg)
   const [draft, setDraft] = useState<KeyDraft | null>(null)
+  const [pending, setPending] = useState<KeyTableItem[]>([]) // các mã đề đọc được từ bảng đáp án, chờ rà lần lượt
   const [camera, setCamera] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [tableMsg, setTableMsg] = useState('')
+  const [pages, setPages] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
+  const tableRef = useRef<HTMLInputElement>(null)
 
   function startNew() {
     setDraft({ maDe: '', answers: emptyAnswers(cfg), flags: {}, reading: false, error: '' })
@@ -243,9 +276,13 @@ function KeySection(props: {
     setDraft((d) => (d ? { ...d, dataUrl, reading: true, error: '' } : d))
     try {
       // Đáp án quan trọng nhất -> luôn đọc 2 lần đối chiếu
-      const r = await readSheet(dataUrl, cfg, 'key', true)
+      const r = bubble ? await readBubbleSheet(dataUrl, cfg, true) : await readSheet(dataUrl, cfg, 'key', true)
+      const flags = { ...r.flags }
+      // phiếu đáp án không cần họ tên / phách
+      delete flags['name']
+      delete flags['phach']
       setDraft((d) =>
-        d ? { ...d, answers: r.answers, flags: r.flags, maDe: d.maDe || r.maDe, reading: false } : d,
+        d ? { ...d, answers: r.answers, flags, maDe: d.maDe || r.maDe, reading: false, dataUrl: r.overlay || dataUrl } : d,
       )
     } catch (e) {
       setDraft((d) => (d ? { ...d, reading: false, error: (e as Error).message } : d))
@@ -262,6 +299,55 @@ function KeySection(props: {
     } catch (err) {
       setDraft((d) => (d ? { ...d, error: (err as Error).message } : d))
     }
+  }
+
+  /** "1-3, 5" -> [1,2,3,5] */
+  function parsePages(txt: string, max: number): number[] {
+    const out = new Set<number>()
+    for (const part of txt.split(/[,;\s]+/).filter(Boolean)) {
+      const m = part.match(/^(\d+)(?:-(\d+))?$/)
+      if (!m) continue
+      const a = Number(m[1]),
+        b = Number(m[2] || m[1])
+      for (let i = Math.min(a, b); i <= Math.max(a, b); i++) if (i >= 1 && i <= max) out.add(i)
+    }
+    return [...out].sort((x, y) => x - y)
+  }
+
+  async function onTableFile(e: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files || [])
+    e.target.value = ''
+    if (!files.length) return
+    setTableMsg('Đang mở file…')
+    try {
+      let imgs: string[] = []
+      for (const f of files) {
+        if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) {
+          const all = await pdfFileToJpegs(f)
+          const pick = pages.trim() ? parsePages(pages, all.length) : all.length <= 6 ? all.map((_, i) => i + 1) : []
+          if (!pick.length) {
+            setTableMsg(`File có ${all.length} trang — hãy ghi số trang có bảng đáp án (VD: ${all.length}) vào ô "Trang" rồi chọn lại file.`)
+            return
+          }
+          imgs = imgs.concat(pick.map((i) => all[i - 1]))
+        } else imgs = imgs.concat((await filesToImages([f])).map((x) => x.dataUrl))
+      }
+      const found = await readKeyTable(imgs, cfg, (i) => setTableMsg(`Đang đọc bảng đáp án (2 lần đối chiếu) — trang ${i}/${imgs.length}…`))
+      setTableMsg(
+        `Đọc được ${found.length} mã đề: ${found.map((k) => k.maDe || '(không ghi mã)').join(', ')}. Rà từng mã đề rồi bấm Lưu.`,
+      )
+      const [first, ...rest] = found
+      setPending(rest)
+      openItem(first)
+    } catch (err) {
+      setTableMsg((err as Error).message)
+    }
+  }
+
+  function openItem(it: KeyTableItem | undefined) {
+    if (!it) return setDraft(null)
+    const old = keys.find((k) => k.ma_de === it.maDe)
+    setDraft({ id: old?.id, maDe: it.maDe, answers: it.answers, flags: it.flags, reading: false, error: old ? `Mã đề ${it.maDe} đã có đáp án — lưu sẽ thay đáp án cũ.` : '' })
   }
 
   async function save() {
@@ -306,8 +392,13 @@ function KeySection(props: {
       alert(`Đã chấm lại ${affected.length} phiếu của mã đề ${maDe} theo đáp án mới.`)
     }
     setSaving(false)
-    setDraft(null)
     await onChanged()
+    // còn mã đề đọc từ bảng đáp án -> mở mã kế tiếp
+    if (pending.length) {
+      const [next, ...rest] = pending
+      setPending(rest)
+      openItem(next)
+    } else setDraft(null)
   }
 
   async function remove(k: KeyRow) {
@@ -323,10 +414,26 @@ function KeySection(props: {
     <>
       <div className="card">
         <h2>Đáp án theo mã đề</h2>
-        <p style={{ color: 'var(--muted)', marginTop: 0 }}>
-          Cô ghi đáp án lên một tờ phiếu trả lời (ô Mã đề ghi mã đề, ô Họ tên có thể ghi "ĐÁP ÁN") rồi chụp. Máy đọc 2 lần để đối
-          chiếu; ô nào chưa chắc sẽ tô vàng để cô rà. Đáp án phải đủ tất cả các ô mới lưu được.
-        </p>
+        {bubble ? (
+          <div style={{ color: 'var(--muted)', marginTop: 0, fontSize: 14 }}>
+            <p style={{ margin: '0 0 6px' }}>Có 3 cách đưa đáp án vào:</p>
+            <ol style={{ margin: '0 0 8px', paddingLeft: 20 }}>
+              <li>
+                <b>Tô đáp án lên một tờ phiếu</b> (ghi mã đề, Phần III ghi đáp số) rồi chụp ảnh hoặc chọn file scan.
+              </li>
+              <li>
+                <b>Bảng đáp án của đề</b>: chọn file PDF / ảnh có bảng đáp án (một hoặc nhiều mã đề). AI đọc 2 lần đối chiếu.
+              </li>
+              <li>Bấm "+ Thêm đáp án mã đề" rồi chọn trực tiếp trên lưới.</li>
+            </ol>
+            <p style={{ margin: 0 }}>Ô nào chưa chắc sẽ tô vàng để cô rà. Đáp án phải đủ tất cả các ô mới lưu được.</p>
+          </div>
+        ) : (
+          <p style={{ color: 'var(--muted)', marginTop: 0 }}>
+            Cô ghi đáp án lên một tờ phiếu trả lời (ô Mã đề ghi mã đề, ô Họ tên có thể ghi "ĐÁP ÁN") rồi chụp. Máy đọc 2 lần để đối
+            chiếu; ô nào chưa chắc sẽ tô vàng để cô rà. Đáp án phải đủ tất cả các ô mới lưu được.
+          </p>
+        )}
         {keys.map((k) => (
           <div key={k.id} style={{ borderTop: '1px solid var(--border)', padding: '12px 0' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8, flexWrap: 'wrap' }}>
@@ -349,19 +456,44 @@ function KeySection(props: {
           </div>
         ))}
         {!draft && (
-          <button className="btn" onClick={startNew}>
-            + Thêm đáp án mã đề
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+            <button className="btn" onClick={startNew}>
+              + Thêm đáp án mã đề
+            </button>
+            {bubble && (
+              <>
+                <button className="btn accent" onClick={() => tableRef.current?.click()}>
+                  📄 Đọc bảng đáp án (PDF / ảnh)
+                </button>
+                <div style={{ width: 150 }}>
+                  <label style={{ fontSize: 12 }}>Trang (PDF dài)</label>
+                  <input value={pages} onChange={(e) => setPages(e.target.value)} placeholder="VD: 5 hoặc 4-5" style={{ margin: 0 }} />
+                </div>
+                <input ref={tableRef} type="file" multiple accept="image/*,application/pdf" style={{ display: 'none' }} onChange={onTableFile} />
+              </>
+            )}
+          </div>
         )}
+        {tableMsg && <p style={{ whiteSpace: 'pre-line', fontSize: 13.5 }}>{tableMsg}</p>}
       </div>
 
       {draft && (
         <div className="card" style={{ border: '2px solid var(--primary)' }}>
           <h2>{draft.id ? `Sửa đáp án mã đề ${draft.maDe}` : 'Thêm đáp án mã đề'}</h2>
+          {pending.length > 0 && <p className="badge">Còn {pending.length} mã đề đọc từ bảng đáp án chờ rà sau mã này</p>}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 12 }}>
             <div style={{ width: 160 }}>
               <label>Mã đề</label>
-              <input value={draft.maDe} onChange={(e) => setDraft({ ...draft, maDe: e.target.value })} placeholder="VD: 101" />
+              <input
+                value={draft.maDe}
+                onChange={(e) => {
+                  const flags = { ...draft.flags }
+                  delete flags['made']
+                  setDraft({ ...draft, maDe: e.target.value, flags })
+                }}
+                placeholder="VD: 101"
+                style={draft.flags['made'] ? { background: '#fef3c7', borderColor: '#f59e0b' } : undefined}
+              />
             </div>
             <button className="btn accent" onClick={() => setCamera(true)} disabled={draft.reading} style={{ marginBottom: 12 }}>
               📸 Chụp phiếu đáp án
@@ -374,8 +506,8 @@ function KeySection(props: {
           {draft.reading && <p className="badge warn">Đang đọc phiếu đáp án (2 lần đối chiếu)…</p>}
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
             {draft.dataUrl && (
-              <a href={draft.dataUrl} target="_blank" rel="noreferrer">
-                <img src={draft.dataUrl} alt="Phiếu đáp án" style={{ width: 260, borderRadius: 8, border: '1px solid var(--border)' }} />
+              <a href={draft.dataUrl} target="_blank" rel="noreferrer" title="Mở ảnh lớn">
+                <img src={draft.dataUrl} alt="Phiếu đáp án" style={{ width: 320, borderRadius: 8, border: '1px solid var(--border)' }} />
               </a>
             )}
             <div style={{ flex: 1, minWidth: 300 }}>
@@ -393,8 +525,17 @@ function KeySection(props: {
             <button className="btn" onClick={save} disabled={saving || draft.reading}>
               {saving ? 'Đang lưu…' : 'Lưu đáp án'}
             </button>
-            <button className="btn secondary" onClick={() => setDraft(null)}>
-              Huỷ
+            <button
+              className="btn secondary"
+              onClick={() => {
+                if (pending.length) {
+                  const [next, ...rest] = pending
+                  setPending(rest)
+                  openItem(next)
+                } else setDraft(null)
+              }}
+            >
+              {pending.length ? 'Bỏ mã này' : 'Huỷ'}
             </button>
           </div>
         </div>
@@ -418,6 +559,9 @@ function FlagList({ flags, onClear }: { flags: Record<CellId, string>; onClear: 
   const label = (id: string) => {
     if (id === 'made') return 'Mã đề'
     if (id === 'name') return 'Họ tên'
+    if (id === 'phach') return 'Phách'
+    if (id === 'ai') return 'Phần viết tay'
+    if (id === 'all') return 'Cả bảng đáp án'
     const [p, rest] = id.split('.')
     return `Phần ${p} – ${rest === '*' ? 'số câu' : `câu ${rest}`}`
   }
@@ -477,6 +621,8 @@ function GradeSection(props: {
         studentId: '',
         studentName: '',
         maDe: '',
+        maPhach: '',
+        soPhach: '',
       })),
     ])
   }
@@ -508,15 +654,30 @@ function GradeSection(props: {
     ;(async () => {
       const { cfg: c, keys: ks, roster: rs, doubleCheck: dc } = ctx.current
       try {
-        const r = await readSheet(next.dataUrl, c, 'sheet', dc)
+        const r = isBubbleSheet(c) ? await readBubbleSheet(next.dataUrl, c, dc) : await readSheet(next.dataUrl, c, 'sheet', dc)
         const flags = { ...r.flags }
-        // Khớp họ tên với danh sách lớp
-        const match = rs.length ? matchStudent(r.name, rs) : undefined
+        const phach = c.identity === 'phach'
+        let match: NameMatch | undefined
         let studentId = ''
-        if (match?.student) studentId = match.student.id
-        if (rs.length && !match?.sure)
-          flags['name'] = r.name ? `Đọc được "${r.name}" — chưa chắc là học sinh nào, hãy chọn lại` : 'Không đọc được họ tên'
-        if (!rs.length && !r.name) flags['name'] = 'Không đọc được họ tên'
+        if (phach) {
+          // Bài cắt phách: nhận diện bằng Mã phách + Số phách
+          delete flags['name']
+          if (!r.maPhach || !r.soPhach)
+            flags['phach'] = flags['phach'] || `Chưa đọc được ${!r.maPhach ? 'mã phách' : 'số phách'} — hãy nhập`
+        } else {
+          // Khớp họ tên với danh sách lớp; STT (nếu có) dùng để xác nhận khi tên chưa chắc
+          match = rs.length ? matchStudent(r.name, rs) : undefined
+          if (match && !match.sure && r.stt) {
+            const byStt = rs[Number(r.stt) - 1]
+            if (byStt && nameSimilarity(r.name, byStt.full_name) >= 0.6)
+              match = { ...match, student: byStt, sure: true, candidates: [byStt, ...match.candidates.filter((x) => x.id !== byStt.id)] }
+          }
+          if (match?.student) studentId = match.student.id
+          if (rs.length && !match?.sure)
+            flags['name'] = flags['name'] || (r.name ? `Đọc được "${r.name}" — chưa chắc là học sinh nào, hãy chọn lại` : 'Không đọc được họ tên')
+          else if (rs.length && match?.sure) delete flags['name']
+          if (!rs.length && !r.name) flags['name'] = 'Không đọc được họ tên'
+        }
         // Khớp mã đề
         let maDe = ''
         const readMa = r.maDe.replace(/\s+/g, '')
@@ -533,8 +694,10 @@ function GradeSection(props: {
           flags,
           match,
           studentId,
-          studentName: match?.student?.full_name || r.name,
+          studentName: phach ? '' : match?.student?.full_name || r.name,
           maDe,
+          maPhach: r.maPhach || '',
+          soPhach: r.soPhach || '',
         })
       } catch (e) {
         update(next.uid, { status: 'error', error: (e as Error).message })
@@ -547,10 +710,21 @@ function GradeSection(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queue])
 
+  const phach = cfg.identity === 'phach'
+  const samePhach = (a: { maPhach: string; soPhach: string }, ma?: string | null, so?: string | null) =>
+    normMaPhach(a.maPhach) === normMaPhach(ma) && normSoPhach(a.soPhach) === normSoPhach(so)
+
   function readyToSave(it: QueueItem): string[] {
     const errs: string[] = []
     if (!it.answers) errs.push('Chưa đọc xong.')
     if (!it.maDe || !keys.some((k) => k.ma_de === it.maDe)) errs.push('Chưa chọn mã đề có đáp án.')
+    if (phach) {
+      if (!it.maPhach.trim() || !it.soPhach.trim()) errs.push('Chưa có mã phách / số phách.')
+      const dupQ = queue.find((o) => o.uid !== it.uid && o.status === 'saved' && samePhach(o, it.maPhach, it.soPhach))
+      if (dupQ) errs.push('Phách này vừa được chấm ở phiếu khác trong lượt này.')
+      if (Object.keys(it.flags).length) errs.push('Còn ô tô vàng chưa rà.')
+      return errs
+    }
     if (hasClass && roster.length && !it.studentId) errs.push('Chưa chọn học sinh.')
     if (!it.studentName.trim()) errs.push('Chưa có họ tên.')
     if (Object.keys(it.flags).length) errs.push('Còn ô tô vàng chưa rà.')
@@ -572,23 +746,34 @@ function GradeSection(props: {
     const studentId = it.studentId && it.studentId !== '__other' ? it.studentId : null
     const existing = it.savedId
       ? sheets.find((s) => s.id === it.savedId)
-      : studentId
-        ? sheets.find((s) => s.student_id === studentId)
-        : undefined
+      : phach
+        ? sheets.find((s) => samePhach(it, s.ma_phach, s.so_phach))
+        : studentId
+          ? sheets.find((s) => s.student_id === studentId)
+          : undefined
+    const who = phach ? `Phách ${it.maPhach} – ${it.soPhach}` : existing?.student_name
     if (existing && !it.savedId) {
       if (silent) {
-        update(it.uid, { error: `${existing.student_name} đã có phiếu (${existing.score}đ) — bấm Lưu để ghi đè.` })
+        update(it.uid, { error: `${who} đã có phiếu (${existing.score}đ) — bấm Lưu để ghi đè.` })
         return false
       }
-      if (!confirm(`${existing.student_name} đã có phiếu chấm (${existing.score} điểm). Ghi đè bằng phiếu này?`)) return false
+      if (!confirm(`${who} đã có phiếu chấm (${existing.score} điểm). Ghi đè bằng phiếu này?`)) return false
     }
     const row = {
       batch_id: batchId,
       teacher_id: teacherId,
-      student_id: studentId,
-      student_name: it.studentName.trim(),
+      student_id: phach ? null : studentId,
+      // bài cắt phách: giữ họ tên đã ghép (nếu ghi đè phiếu cũ), chưa ghép thì để trống
+      student_name: phach ? existing?.student_name || '' : it.studentName.trim(),
       name_read: it.read?.name || null,
-      class_label: it.read?.classLabel || null,
+      class_label: phach ? existing?.class_label || null : it.read?.classLabel || null,
+      ...(isBubbleSheet(cfg)
+        ? {
+            ma_phach: phach ? it.maPhach.trim().toUpperCase() : null,
+            so_phach: phach ? it.soPhach.trim() : null,
+            stt: it.read?.stt || null,
+          }
+        : {}),
       ma_de: it.maDe,
       answers: it.answers,
       score: sc.total,
@@ -602,7 +787,16 @@ function GradeSection(props: {
       : await supabase.from('paper_sheets').insert(row).select('id').single()
     if (res.error) {
       const dup = res.error.code === '23505'
-      update(it.uid, { error: dup ? 'Học sinh này đã có phiếu trong đợt chấm (vừa lưu ở phiếu khác). Kiểm tra lại họ tên.' : res.error.message })
+      const noCol = /ma_phach|so_phach|stt/.test(res.error.message)
+      update(it.uid, {
+        error: dup
+          ? phach
+            ? 'Phách này đã có phiếu trong đợt chấm. Kiểm tra lại mã phách / số phách.'
+            : 'Học sinh này đã có phiếu trong đợt chấm (vừa lưu ở phiếu khác). Kiểm tra lại họ tên.'
+          : noCol
+            ? 'Chưa cập nhật cơ sở dữ liệu: hãy chạy lại file supabase/schema_paper_grading.sql trong Supabase.'
+            : res.error.message,
+      })
       return false
     }
     update(it.uid, { status: 'saved', savedId: res.data.id, error: undefined })
@@ -611,7 +805,8 @@ function GradeSection(props: {
 
   async function saveAllReady() {
     const ready = queue.filter((it) => it.status === 'review' && readyToSave(it).length === 0)
-    if (!ready.length) return setMsg('Chưa có phiếu nào đủ điều kiện lưu (đã chọn học sinh, mã đề và rà hết ô vàng).')
+    if (!ready.length)
+      return setMsg(`Chưa có phiếu nào đủ điều kiện lưu (đã có ${phach ? 'phách' : 'học sinh'}, mã đề và rà hết ô vàng).`)
     let ok = 0
     for (const it of ready) if (await saveItem(it, true)) ok++
     setMsg(`Đã lưu ${ok}/${ready.length} phiếu.`)
@@ -645,7 +840,9 @@ function GradeSection(props: {
           <input ref={fileRef} type="file" multiple accept="image/*,application/pdf" style={{ display: 'none' }} onChange={onFiles} />
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, margin: 0, fontWeight: 500 }}>
             <input type="checkbox" checked={doubleCheck} onChange={(e) => setDoubleCheck(e.target.checked)} style={{ width: 'auto', margin: 0 }} />
-            Đọc 2 lần bằng 2 model để đối chiếu (chính xác hơn, tốn gấp đôi lượt AI)
+            {isBubbleSheet(cfg)
+              ? 'Chữ viết tay (mã đề, phách/họ tên, Phần III) đọc 2 lần bằng 2 model để đối chiếu'
+              : 'Đọc 2 lần bằng 2 model để đối chiếu (chính xác hơn, tốn gấp đôi lượt AI)'}
           </label>
         </div>
         <p style={{ color: 'var(--muted)', fontSize: 13, marginBottom: 0 }}>
@@ -706,7 +903,21 @@ function QueueCard(props: {
   const key = keys.find((k) => k.ma_de === it.maDe)
   const sc = it.answers && key ? scorePaper(it.answers, key.answers, cfg) : null
   const saved = it.status === 'saved'
-  const already = it.studentId && it.studentId !== '__other' ? sheets.find((s) => s.student_id === it.studentId && s.id !== it.savedId) : undefined
+  const phach = cfg.identity === 'phach'
+  const already = phach
+    ? it.maPhach && it.soPhach
+      ? sheets.find(
+          (s) => s.id !== it.savedId && normMaPhach(s.ma_phach) === normMaPhach(it.maPhach) && normSoPhach(s.so_phach) === normSoPhach(it.soPhach),
+        )
+      : undefined
+    : it.studentId && it.studentId !== '__other'
+      ? sheets.find((s) => s.student_id === it.studentId && s.id !== it.savedId)
+      : undefined
+  const clearFlag = (k: string) => {
+    const flags = { ...it.flags }
+    delete flags[k]
+    return flags
+  }
 
   // Danh sách chọn: ưu tiên các tên gần giống nhất lên đầu
   const options = it.match?.candidates?.length ? it.match.candidates : roster
@@ -735,9 +946,20 @@ function QueueCard(props: {
       </div>
 
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start', marginTop: 10 }}>
-        <a href={it.dataUrl} target="_blank" rel="noreferrer" title="Mở ảnh lớn">
-          <img src={it.dataUrl} alt={it.label} style={{ width: 240, borderRadius: 8, border: '1px solid var(--border)' }} />
-        </a>
+        <div style={{ width: it.read?.overlay ? 360 : 240 }}>
+          <a href={it.read?.overlay || it.dataUrl} target="_blank" rel="noreferrer" title="Mở ảnh lớn">
+            <img src={it.read?.overlay || it.dataUrl} alt={it.label} style={{ width: '100%', borderRadius: 8, border: '1px solid var(--border)' }} />
+          </a>
+          {it.read?.overlay && (
+            <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.4 }}>
+              Ảnh đã nắn thẳng: <span style={{ color: '#16a34a', fontWeight: 700 }}>vòng xanh</span> = ô máy đọc được,{' '}
+              <span style={{ color: '#d97706', fontWeight: 700 }}>vòng cam</span> = hàng cần rà.{' '}
+              <a href={it.dataUrl} target="_blank" rel="noreferrer">
+                Ảnh gốc
+              </a>
+            </div>
+          )}
+        </div>
         <div style={{ flex: 1, minWidth: 320 }}>
           {it.status === 'error' && (
             <>
@@ -754,6 +976,34 @@ function QueueCard(props: {
           {it.answers && (
             <>
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                {phach && (
+                  <>
+                    <div style={{ width: 140 }}>
+                      <label>Mã phách</label>
+                      <input
+                        value={it.maPhach}
+                        disabled={saved}
+                        placeholder="VD: T106"
+                        style={it.flags['phach'] ? { background: '#fef3c7', borderColor: '#f59e0b' } : undefined}
+                        onChange={(e) => onPatch({ maPhach: e.target.value, flags: clearFlag('phach') })}
+                      />
+                    </div>
+                    <div style={{ width: 120 }}>
+                      <label>Số phách</label>
+                      <input
+                        value={it.soPhach}
+                        disabled={saved}
+                        placeholder="VD: 01"
+                        style={it.flags['phach'] ? { background: '#fef3c7', borderColor: '#f59e0b' } : undefined}
+                        onChange={(e) => onPatch({ soPhach: e.target.value, flags: clearFlag('phach') })}
+                      />
+                      {already && (
+                        <p style={{ color: '#b45309', fontSize: 12.5, margin: '2px 0 0' }}>Phách này đã có phiếu ({already.score}đ) — lưu sẽ hỏi ghi đè.</p>
+                      )}
+                    </div>
+                  </>
+                )}
+                {!phach && (
                 <div style={{ flex: 2, minWidth: 220 }}>
                   <label>
                     Học sinh {it.read?.name && <span style={{ color: 'var(--muted)', fontWeight: 400 }}>(phiếu ghi: "{it.read.name}")</span>}
@@ -798,7 +1048,9 @@ function QueueCard(props: {
                       Học sinh này đã có phiếu lưu trước đó ({already.score}đ) — lưu sẽ hỏi ghi đè.
                     </p>
                   )}
+                  {it.read?.stt && <p style={{ fontSize: 12, color: 'var(--muted)', margin: '2px 0 0' }}>Phiếu ghi STT: {it.read.stt}{it.read.classLabel ? ` · Lớp: ${it.read.classLabel}` : ''}</p>}
                 </div>
+                )}
                 <div style={{ width: 150 }}>
                   <label>
                     Mã đề {it.read?.maDe && <span style={{ color: 'var(--muted)', fontWeight: 400 }}>(ghi: {it.read.maDe})</span>}
@@ -868,19 +1120,115 @@ function ResultSection(props: {
   roster: StudentLite[]
   onChanged: () => Promise<void>
 }) {
-  const { batch, cfg, keys, sheets, roster, onChanged } = props
+  const { batch, cfg, keys, sheets, onChanged } = props
+  const phach = cfg.identity === 'phach'
+  const roster = phach ? [] : props.roster
   const [open, setOpen] = useState<string | null>(null)
-  const [edit, setEdit] = useState<{ id: string; answers: PaperAnswers; maDe: string } | null>(null)
+  const [edit, setEdit] = useState<{ id: string; answers: PaperAnswers; maDe: string; maPhach: string; soPhach: string } | null>(null)
+  const [mergeMsg, setMergeMsg] = useState('')
+  const mergeRef = useRef<HTMLInputElement>(null)
 
-  const sorted = useMemo(() => [...sheets].sort((a, b) => vnNameCompare(a.student_name, b.student_name)), [sheets])
+  const phachKey = (s: { ma_phach?: string | null; so_phach?: string | null }) => `${normMaPhach(s.ma_phach)}|${normSoPhach(s.so_phach)}`
+  const sorted = useMemo(
+    () =>
+      [...sheets].sort((a, b) =>
+        phach
+          ? normMaPhach(a.ma_phach).localeCompare(normMaPhach(b.ma_phach), 'vi', { numeric: true }) ||
+            normSoPhach(a.so_phach).localeCompare(normSoPhach(b.so_phach), 'vi', { numeric: true })
+          : vnNameCompare(a.student_name, b.student_name),
+      ),
+    [sheets, phach],
+  )
   const missing = useMemo(
     () => roster.filter((s) => !sheets.some((x) => x.student_id === s.id)),
     [roster, sheets],
   )
+
+  /** File Excel mẫu để ghép phách: đã điền sẵn các phách đã chấm, cô điền Họ tên, Lớp */
+  function exportPhachTemplate() {
+    const rows: (string | number)[][] = [['Mã phách', 'Số phách', 'Họ và tên', 'Lớp']]
+    sorted.forEach((s) => rows.push([s.ma_phach || '', s.so_phach || '', s.student_name || '', s.class_label || '']))
+    const ws = XLSX.utils.aoa_to_sheet(rows)
+    ws['!cols'] = [{ wch: 12 }, { wch: 10 }, { wch: 28 }, { wch: 10 }]
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Ghép phách')
+    const safe = stripVN(batch.title).replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'cham_phieu'
+    XLSX.writeFile(wb, `${safe}_ghep_phach.xlsx`)
+  }
+
+  /** Đọc file Excel (Mã phách, Số phách, Họ và tên, Lớp) và ghi họ tên vào các phiếu cùng phách */
+  async function importPhach(e: ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0]
+    e.target.value = ''
+    if (!f) return
+    setMergeMsg('Đang đọc file…')
+    try {
+      const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' })
+      const ws = wb.Sheets[wb.SheetNames[0]]
+      const data = XLSX.utils.sheet_to_json<(string | number)[]>(ws, { header: 1, defval: '' }) as (string | number)[][]
+      // tìm dòng tiêu đề
+      let h = -1
+      let cMa = -1,
+        cSo = -1,
+        cTen = -1,
+        cLop = -1
+      for (let r = 0; r < Math.min(15, data.length) && h < 0; r++) {
+        const cells = data[r].map((x) => stripVN(String(x)))
+        const find = (re: RegExp) => cells.findIndex((c) => re.test(c))
+        const ma = find(/^ma\s*phach/),
+          so = find(/^so\s*phach/),
+          ten = find(/ho\s*(va\s*)?ten|^ten/)
+        if (ma >= 0 && so >= 0 && ten >= 0) {
+          h = r
+          cMa = ma
+          cSo = so
+          cTen = ten
+          cLop = find(/^lop/)
+        }
+      }
+      if (h < 0) return setMergeMsg('Không thấy dòng tiêu đề có các cột "Mã phách", "Số phách", "Họ và tên" (cột "Lớp" không bắt buộc).')
+      const map = new Map<string, { name: string; lop: string }>()
+      for (const row of data.slice(h + 1)) {
+        const ma = String(row[cMa] ?? '').trim(),
+          so = String(row[cSo] ?? '').trim(),
+          name = String(row[cTen] ?? '').trim()
+        if (!ma || !so || !name) continue
+        map.set(phachKey({ ma_phach: ma, so_phach: so }), { name, lop: cLop >= 0 ? String(row[cLop] ?? '').trim() : '' })
+      }
+      let ok = 0
+      const noName: string[] = []
+      for (const s of sheets) {
+        const m = map.get(phachKey(s))
+        if (!m) {
+          noName.push(`${s.ma_phach}–${s.so_phach}`)
+          continue
+        }
+        const { error } = await supabase
+          .from('paper_sheets')
+          .update({ student_name: m.name, class_label: m.lop || s.class_label || null, updated_at: new Date().toISOString() })
+          .eq('id', s.id)
+        if (!error) ok++
+      }
+      const used = new Set(sheets.map((s) => phachKey(s)))
+      const extra = [...map.keys()].filter((k) => !used.has(k)).map((k) => k.replace('|', '–'))
+      setMergeMsg(
+        [
+          `Đã ghép tên cho ${ok}/${sheets.length} phiếu.`,
+          noName.length ? `Phiếu chưa có tên trong file: ${noName.join(', ')}.` : '',
+          extra.length ? `Phách có trong file nhưng chưa có phiếu chấm: ${extra.join(', ')}.` : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      )
+      await onChanged()
+    } catch (err) {
+      setMergeMsg((err as Error).message)
+    }
+  }
   const avg = sheets.length ? Math.round((sheets.reduce((t, s) => t + s.score, 0) / sheets.length) * 100) / 100 : 0
 
   async function remove(s: SheetRow) {
-    if (!confirm(`Xoá phiếu của ${s.student_name}?`)) return
+    if (!confirm(`Xoá phiếu của ${s.student_name || `phách ${s.ma_phach} – ${s.so_phach}`}?`)) return
     const { error } = await supabase.from('paper_sheets').delete().eq('id', s.id)
     if (error) return alert(error.message)
     await onChanged()
@@ -891,6 +1239,9 @@ function ResultSection(props: {
     const key = keys.find((k) => k.ma_de === edit.maDe)
     if (!key) return alert('Mã đề chưa có đáp án.')
     const s = sheets.find((x) => x.id === edit.id)!
+    if (phach && (!edit.maPhach.trim() || !edit.soPhach.trim())) return alert('Cần có mã phách và số phách.')
+    if (phach && sheets.some((x) => x.id !== s.id && phachKey(x) === phachKey({ ma_phach: edit.maPhach, so_phach: edit.soPhach })))
+      return alert('Phách này đã có phiếu khác trong đợt chấm.')
     const sc = scorePaper(edit.answers, key.answers, cfg)
     const edited = Array.from(new Set([...(s.edited_cells || []), ...diffCells(s.answers, edit.answers, cfg)]))
     const { error } = await supabase
@@ -898,6 +1249,7 @@ function ResultSection(props: {
       .update({
         answers: edit.answers,
         ma_de: edit.maDe,
+        ...(phach ? { ma_phach: edit.maPhach.trim().toUpperCase(), so_phach: edit.soPhach.trim() } : {}),
         score: sc.total,
         part_scores: { p1: sc.p1, p2: sc.p2, p3: sc.p3, total: sc.total, max: sc.max },
         edited_cells: edited,
@@ -922,11 +1274,24 @@ function ResultSection(props: {
     ]
 
     // Sheet 1: kết quả
-    const head = ['STT', 'Họ và tên', 'Lớp (phiếu ghi)', 'Mã đề', 'Điểm P1', 'Điểm P2', 'Điểm P3', 'Tổng điểm', 'Số ô sửa tay', ...qCols]
+    const head = [
+      'STT',
+      ...(phach ? ['Mã phách', 'Số phách'] : []),
+      'Họ và tên',
+      phach ? 'Lớp' : 'Lớp (phiếu ghi)',
+      'Mã đề',
+      'Điểm P1',
+      'Điểm P2',
+      'Điểm P3',
+      'Tổng điểm',
+      'Số ô sửa tay',
+      ...qCols,
+    ]
     const rows: (string | number)[][] = [head]
     sorted.forEach((s, i) => {
       rows.push([
         i + 1,
+        ...(phach ? [s.ma_phach || '', s.so_phach || ''] : []),
         s.student_name,
         s.class_label || '',
         s.ma_de,
@@ -940,7 +1305,18 @@ function ResultSection(props: {
     })
     missing.forEach((s) => rows.push(['', s.full_name, '', '', '', '', '', 'Chưa có phiếu', '']))
     const ws1 = XLSX.utils.aoa_to_sheet(rows)
-    ws1['!cols'] = [{ wch: 5 }, { wch: 26 }, { wch: 10 }, { wch: 8 }, { wch: 8 }, { wch: 8 }, { wch: 8 }, { wch: 10 }, { wch: 8 }]
+    ws1['!cols'] = [
+      { wch: 5 },
+      ...(phach ? [{ wch: 10 }, { wch: 9 }] : []),
+      { wch: 26 },
+      { wch: 10 },
+      { wch: 8 },
+      { wch: 8 },
+      { wch: 8 },
+      { wch: 8 },
+      { wch: 10 },
+      { wch: 8 },
+    ]
 
     // Sheet 2: đáp án
     const keyRows: string[][] = [['Mã đề', ...qCols]]
@@ -976,10 +1352,30 @@ function ResultSection(props: {
     <div className="card">
       <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
         <h2 style={{ margin: 0 }}>Kết quả</h2>
-        <button className="btn" onClick={exportExcel} disabled={!sheets.length}>
-          📊 Xuất Excel
-        </button>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {phach && (
+            <>
+              <button className="btn secondary" onClick={exportPhachTemplate} disabled={!sheets.length} title="File Excel đã điền sẵn các phách đã chấm">
+                ⬇ File ghép phách
+              </button>
+              <button className="btn secondary" onClick={() => mergeRef.current?.click()} disabled={!sheets.length}>
+                🔗 Ghép phách từ Excel
+              </button>
+              <input ref={mergeRef} type="file" accept=".xlsx,.xls,.csv" style={{ display: 'none' }} onChange={importPhach} />
+            </>
+          )}
+          <button className="btn" onClick={exportExcel} disabled={!sheets.length}>
+            📊 Xuất Excel
+          </button>
+        </div>
       </div>
+      {phach && (
+        <p style={{ fontSize: 13, color: 'var(--muted)', margin: '6px 0 0' }}>
+          Ghép phách: bấm "File ghép phách" để tải danh sách phách đã chấm, điền cột Họ và tên, Lớp rồi bấm "Ghép phách từ Excel". File
+          tự làm cũng được, chỉ cần có các cột Mã phách, Số phách, Họ và tên (Lớp tuỳ chọn).
+        </p>
+      )}
+      {mergeMsg && <p style={{ whiteSpace: 'pre-line', fontSize: 13.5 }}>{mergeMsg}</p>}
       <div className="stat-cards" style={{ marginTop: 12 }}>
         <div className="stat-card">
           <div className="value">{sheets.length}</div>
@@ -1001,6 +1397,7 @@ function ResultSection(props: {
         <thead>
           <tr>
             <th>STT</th>
+            {phach && <th>Phách</th>}
             <th>Họ và tên</th>
             <th>Mã đề</th>
             <th>P1</th>
@@ -1019,9 +1416,15 @@ function ResultSection(props: {
               <Fragment key={s.id}>
                 <tr>
                   <td>{i + 1}</td>
+                  {phach && (
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      {s.ma_phach} – {s.so_phach}
+                    </td>
+                  )}
                   <td>
-                    {s.student_name}
-                    {!s.student_id && <span className="badge warn" style={{ marginLeft: 6 }}>ngoài DS lớp</span>}
+                    {s.student_name || (phach ? <span style={{ color: 'var(--muted)' }}>(chưa ghép)</span> : '')}
+                    {phach && s.class_label ? <span style={{ color: 'var(--muted)' }}> · {s.class_label}</span> : null}
+                    {!phach && !s.student_id && <span className="badge warn" style={{ marginLeft: 6 }}>ngoài DS lớp</span>}
                     {(s.edited_cells || []).length > 0 && (
                       <span className="badge" style={{ marginLeft: 6 }} title={(s.edited_cells || []).join(', ')}>
                         sửa {(s.edited_cells || []).length} ô
@@ -1046,9 +1449,21 @@ function ResultSection(props: {
                 </tr>
                 {isOpen && (
                   <tr>
-                    <td colSpan={8} style={{ background: '#fafafa' }}>
+                    <td colSpan={phach ? 9 : 8} style={{ background: '#fafafa' }}>
                       {isEdit ? (
                         <>
+                          {phach && (
+                            <div style={{ display: 'flex', gap: 8 }}>
+                              <div style={{ width: 140 }}>
+                                <label>Mã phách</label>
+                                <input value={edit.maPhach} onChange={(e) => setEdit({ ...edit, maPhach: e.target.value })} />
+                              </div>
+                              <div style={{ width: 120 }}>
+                                <label>Số phách</label>
+                                <input value={edit.soPhach} onChange={(e) => setEdit({ ...edit, soPhach: e.target.value })} />
+                              </div>
+                            </div>
+                          )}
                           <label>Mã đề</label>
                           <select value={edit.maDe} onChange={(e) => setEdit({ ...edit, maDe: e.target.value })} style={{ width: 150 }}>
                             {keys.map((k) => (
@@ -1076,7 +1491,7 @@ function ResultSection(props: {
                             correct={key ? scorePaper(s.answers, key.answers, cfg).correct : undefined}
                             answerKey={key?.answers}
                           />
-                          <button className="btn secondary" onClick={() => setEdit({ id: s.id, answers: s.answers, maDe: s.ma_de })}>
+                          <button className="btn secondary" onClick={() => setEdit({ id: s.id, answers: s.answers, maDe: s.ma_de, maPhach: s.ma_phach || '', soPhach: s.so_phach || '' })}>
                             Sửa bài làm
                           </button>
                         </>
@@ -1089,7 +1504,7 @@ function ResultSection(props: {
           })}
           {!sheets.length && (
             <tr>
-              <td colSpan={8} style={{ color: 'var(--muted)' }}>
+              <td colSpan={phach ? 9 : 8} style={{ color: 'var(--muted)' }}>
                 Chưa có phiếu nào được lưu.
               </td>
             </tr>

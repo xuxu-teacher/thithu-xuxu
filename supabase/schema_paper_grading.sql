@@ -9,7 +9,7 @@ create table if not exists paper_batches (
   teacher_id uuid not null default auth.uid() references teachers(id) on delete cascade,
   class_id uuid references classes(id) on delete set null,   -- lớp để AI khớp họ tên (có thể để trống)
   title text not null,
-  config jsonb not null,          -- { n1, n2, n3, p1, p2, p3, tfMethod }
+  config jsonb not null,          -- { n1, n2, n3, p1, p2, p3, tfMethod, sheet: 'school'|'class', identity: 'phach'|'name', paper: 'A4'|'A5' }
   created_at timestamptz default now()
 );
 
@@ -42,6 +42,12 @@ create table if not exists paper_sheets (
   created_at timestamptz default now(),
   updated_at timestamptz default now()
 );
+
+-- Phiếu tô ô (cập nhật 11/2026): bài cắt phách nhận diện bằng Mã phách + Số phách; phiếu lớp có STT
+alter table paper_sheets add column if not exists ma_phach text;
+alter table paper_sheets add column if not exists so_phach text;
+alter table paper_sheets add column if not exists stt text;
+create index if not exists idx_paper_sheets_phach on paper_sheets(batch_id, ma_phach, so_phach);
 
 create index if not exists idx_paper_batches_teacher on paper_batches(teacher_id, created_at desc);
 create index if not exists idx_paper_keys_batch on paper_keys(batch_id);

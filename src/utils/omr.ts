@@ -9,6 +9,8 @@
  */
 import { supabase } from '../lib/supabaseClient'
 import { shortAnswerEqual } from './scoring'
+import { Gray, OmrError, SheetTemplate, applyH, readBubbles, rgbaToGray, warpRegion, BubbleRead } from './bubbleOmr'
+import { classLayout, schoolTemplate } from './sheetTemplates'
 
 // ---------------- KIỂU DỮ LIỆU ----------------
 
@@ -21,7 +23,18 @@ export interface PaperConfig {
   p2: number // điểm tối đa mỗi câu Phần 2
   p3: number // điểm mỗi câu Phần 3
   tfMethod: 'ministry_partial' | 'equal_split'
+  /**
+   * Loại phiếu: 'school' = phiếu tô ô in sẵn của trường (có phách),
+   * 'class' = phiếu tô ô do web tạo (đúng số câu), không có = phiếu viết tay kiểu cũ.
+   */
+  sheet?: SheetKind
+  /** Nhận diện bài làm: 'phach' = mã phách + số phách (bài đã cắt phách), 'name' = họ tên viết tay */
+  identity?: 'phach' | 'name'
+  /** Khổ phiếu lớp (A5 = 2 phiếu/tờ A4); tự chọn khi tạo đợt */
+  paper?: 'A4' | 'A5'
 }
+
+export type SheetKind = 'school' | 'class'
 
 export const DEFAULT_CONFIG: PaperConfig = {
   n1: 12,
@@ -31,6 +44,8 @@ export const DEFAULT_CONFIG: PaperConfig = {
   p2: 1,
   p3: 0.5,
   tfMethod: 'ministry_partial',
+  sheet: 'class',
+  identity: 'name',
 }
 
 /** Bộ đáp án / bài làm đã chuẩn hoá. null = ô trống hoặc không đọc được */
@@ -51,6 +66,11 @@ export interface ReadResult {
   flags: Record<CellId, string> // ô cần giáo viên kiểm tra -> lý do
   note: string // ghi chú chung của AI
   model: string
+  maPhach?: string
+  soPhach?: string
+  stt?: string
+  /** Ảnh phiếu đã nắn thẳng, vẽ sẵn ô máy đọc được (để giáo viên đối chiếu) */
+  overlay?: string
 }
 
 export interface PartScores {
@@ -114,7 +134,38 @@ export function normalizeShort(raw: unknown): { value: string | null; warn: stri
   const s = s0.replace(/[−–—]/g, '-').replace(/\s+/g, '')
   // Kí tự hợp lệ của phiếu trả lời ngắn: chữ số, dấu trừ, dấu phẩy/chấm
   if (/^-?\d+([.,]\d+)?$/.test(s)) return { value: s, warn: '' }
+  const v = shortValue(s)
+  if (v !== null && s.includes('/'))
+    return { value: s, warn: `Học sinh ghi phân số ${s} = ${fmtNum(v)} — máy chấm theo giá trị` }
   return { value: s, warn: `Đọc được "${s0}" — không phải một số` }
+}
+
+/** Giá trị số của đáp số: "3,25", "-1.5", "13/4", "-7/2" -> number; không phải số -> null */
+export function shortValue(raw: string): number | null {
+  const s = (raw || '').replace(/[−–—]/g, '-').replace(/\s+/g, '').replace(/,/g, '.')
+  if (/^[+-]?(\d+\.?\d*|\.\d+)$/.test(s)) return Number(s)
+  const m = s.match(/^([+-]?(?:\d+\.?\d*|\.\d+))\/([+-]?(?:\d+\.?\d*|\.\d+))$/)
+  if (m) {
+    const den = Number(m[2])
+    if (den !== 0) return Number(m[1]) / den
+  }
+  return null
+}
+
+function fmtNum(v: number): string {
+  return String(Math.round(v * 1e6) / 1e6).replace('.', ',')
+}
+
+/**
+ * So đáp số Phần III phiếu giấy: giống cách chấm thi online (shortAnswerEqual),
+ * thêm: phân số bằng giá trị đáp án cũng tính đúng (13/4 = 3,25).
+ */
+export function paperShortEqual(ans: string, key: string): boolean {
+  if (!ans || !key) return false
+  if (shortAnswerEqual(ans, key)) return true
+  const a = shortValue(ans),
+    k = shortValue(key)
+  return a !== null && k !== null && Math.abs(a - k) < 1e-9
 }
 
 // ---------------- CHUYỂN KẾT QUẢ AI -> DỮ LIỆU CHUẨN ----------------
@@ -211,10 +262,14 @@ export function crossCheck(a: ReadResult, b: ReadResult, cfg: PaperConfig): Read
   for (let i = 0; i < cfg.n3; i++) {
     const x = a.answers.p3[i]
     const y = b.answers.p3[i]
-    const same = (!x && !y) || (!!x && !!y && (x === y || shortAnswerEqual(x, y)))
+    const same = (!x && !y) || (!!x && !!y && (x === y || paperShortEqual(x, y)))
     if (!same) flags[`3.${i + 1}`] = `2 lần đọc khác nhau: ${show(x)} / ${show(y)}`
   }
-  if (a.maDe && b.maDe && a.maDe !== b.maDe) flags['made'] = `Mã đề đọc 2 lần khác nhau: ${a.maDe} / ${b.maDe}`
+  const norm = (x?: string) => (x || '').replace(/\s+/g, '').toUpperCase()
+  if (norm(a.maDe) !== norm(b.maDe)) flags['made'] = `Mã đề đọc 2 lần khác nhau: ${a.maDe || 'trống'} / ${b.maDe || 'trống'}`
+  if (norm(a.maPhach) !== norm(b.maPhach) || normSoPhach(a.soPhach) !== normSoPhach(b.soPhach))
+    flags['phach'] = `Phách đọc 2 lần khác nhau: ${a.maPhach || '?'}-${a.soPhach || '?'} / ${b.maPhach || '?'}-${b.soPhach || '?'}`
+  if (a.name && b.name && stripVN(a.name) !== stripVN(b.name)) flags['name'] = flags['name'] || `Họ tên đọc 2 lần khác nhau: ${a.name} / ${b.name}`
   return { ...a, flags }
 }
 
@@ -279,7 +334,7 @@ export function scorePaper(ans: PaperAnswers, key: PaperAnswers, cfg: PaperConfi
 
   let s3 = 0
   for (let i = 0; i < cfg.n3; i++) {
-    const ok = !!ans.p3[i] && shortAnswerEqual(ans.p3[i] || '', key.p3[i] || '')
+    const ok = !!ans.p3[i] && paperShortEqual(ans.p3[i] || '', key.p3[i] || '')
     correct[`3.${i + 1}`] = ok
     if (ok) s3 += cfg.p3
   }
@@ -500,4 +555,368 @@ export function answersToText(a: PaperAnswers): string {
   const p2 = a.p2.map((q) => q.map((x) => tfLabel(x) || '_').join('')).join(' ')
   const p3 = a.p3.map((x) => x || '_').join('; ')
   return `${p1} | ${p2} | ${p3}`
+}
+
+// ======================================================================
+// PHIẾU TÔ Ô (phiếu trường / phiếu lớp do web tạo)
+//   Phần I, II: đọc ô tô bằng xử lý ảnh (bubbleOmr.ts) — không dùng AI.
+//   Đầu phiếu + Phần III (viết tay): cắt vùng chữ, nắn thẳng, gửi AI đọc.
+// ======================================================================
+
+export function isBubbleSheet(cfg: PaperConfig): boolean {
+  return cfg.sheet === 'school' || cfg.sheet === 'class'
+}
+
+export function templateFor(cfg: PaperConfig): SheetTemplate {
+  if (cfg.sheet === 'school') return schoolTemplate()
+  return classLayout({ n1: cfg.n1, n2: cfg.n2, n3: cfg.n3 }, cfg.paper).template
+}
+
+/** "01" = "1"; mã phách viết hoa, bỏ khoảng trắng — dùng để so khớp phách */
+export function normSoPhach(s?: string | null): string {
+  const t = (s || '').replace(/\s+/g, '').toUpperCase()
+  return /^\d+$/.test(t) ? String(Number(t)) : t
+}
+export function normMaPhach(s?: string | null): string {
+  return (s || '').replace(/\s+/g, '').toUpperCase()
+}
+
+async function loadRgba(dataUrl: string): Promise<{ rgba: Uint8ClampedArray; w: number; h: number }> {
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image()
+    el.onload = () => resolve(el)
+    el.onerror = () => reject(new Error('Không mở được ảnh phiếu.'))
+    el.src = dataUrl
+  })
+  const c = document.createElement('canvas')
+  c.width = img.naturalWidth
+  c.height = img.naturalHeight
+  const ctx = c.getContext('2d', { willReadFrequently: true })
+  if (!ctx) throw new Error('Trình duyệt không hỗ trợ xử lý ảnh.')
+  ctx.drawImage(img, 0, 0)
+  return { rgba: ctx.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height }
+}
+
+function grayToCanvas(g: Gray): HTMLCanvasElement {
+  const c = document.createElement('canvas')
+  c.width = g.w
+  c.height = g.h
+  const ctx = c.getContext('2d')!
+  const im = ctx.createImageData(g.w, g.h)
+  for (let i = 0; i < g.w * g.h; i++) {
+    const v = g.d[i]
+    im.data[i * 4] = v
+    im.data[i * 4 + 1] = v
+    im.data[i * 4 + 2] = v
+    im.data[i * 4 + 3] = 255
+  }
+  ctx.putImageData(im, 0, 0)
+  return c
+}
+
+/** Số điểm ảnh gốc ứng với 1 đơn vị mẫu (ước lượng theo cạnh trên) */
+function pxPerUnit(H: number[], t: SheetTemplate): number {
+  const [a, b] = t.corners
+  const p = applyH(H, a),
+    q = applyH(H, b)
+  return Math.hypot(q.x - p.x, q.y - p.y) / Math.hypot(b.x - a.x, b.y - a.y)
+}
+
+/** Ghép vùng đầu phiếu + Phần III (đã nắn thẳng) thành 1 ảnh JPEG gửi AI */
+function handwritingImage(g: Gray, br: BubbleRead, t: SheetTemplate): string {
+  const ppu = pxPerUnit(br.H, t)
+  const parts = t.crops.map((r) => {
+    const scale = Math.min(1500 / r.w, ppu * 1.3)
+    return grayToCanvas(warpRegion(g, br.H, r, scale))
+  })
+  const W = Math.max(...parts.map((p) => p.width))
+  const gap = 16
+  const c = document.createElement('canvas')
+  c.width = W
+  c.height = parts.reduce((s, p) => s + p.height, 0) + gap * (parts.length - 1)
+  const ctx = c.getContext('2d')!
+  ctx.fillStyle = '#fff'
+  ctx.fillRect(0, 0, c.width, c.height)
+  let y = 0
+  for (const p of parts) {
+    ctx.drawImage(p, 0, y)
+    y += p.height + gap
+    ctx.fillStyle = '#888'
+    ctx.fillRect(0, y - gap / 2 - 1, W, 2)
+  }
+  return c.toDataURL('image/jpeg', 0.9)
+}
+
+/** Ảnh đối chiếu: phiếu nắn thẳng, khoanh xanh ô máy chọn, khoanh cam hàng cần rà */
+function overlayImage(g: Gray, br: BubbleRead, t: SheetTemplate): string {
+  const f = t.frame
+  const scale = Math.min(900 / f.w, pxPerUnit(br.H, t) * 1.2)
+  const c = grayToCanvas(warpRegion(g, br.H, f, scale))
+  const ctx = c.getContext('2d')!
+  const X = (x: number) => (x - f.x) * scale
+  const Y = (y: number) => (y - f.y) * scale
+  for (const d of br.detail) {
+    const R = (d.row.r ?? t.bubbleR) * scale
+    d.centers.forEach((p, i) => {
+      if (d.flagged) {
+        ctx.strokeStyle = '#f59e0b'
+        ctx.lineWidth = Math.max(2, R * 0.25)
+        ctx.beginPath()
+        ctx.arc(X(p.x), Y(p.y), R * 1.35, 0, Math.PI * 2)
+        ctx.stroke()
+      } else if (d.chosen === i) {
+        ctx.strokeStyle = '#16a34a'
+        ctx.lineWidth = Math.max(2, R * 0.3)
+        ctx.beginPath()
+        ctx.arc(X(p.x), Y(p.y), R * 1.35, 0, Math.PI * 2)
+        ctx.stroke()
+      }
+    })
+  }
+  return c.toDataURL('image/jpeg', 0.82)
+}
+
+async function callOmrRaw(body: Record<string, unknown>) {
+  const token = await authToken()
+  const res = await fetch('/api/omr', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(body),
+  })
+  const json = await res.json().catch(() => null)
+  if (!res.ok) throw new Error(json?.error || `Máy chủ AI báo lỗi (${res.status}).`)
+  return { data: json?.data, model: String(json?.model || '') }
+}
+
+interface FieldsRead {
+  maDe: string
+  maPhach: string
+  soPhach: string
+  name: string
+  stt: string
+  classLabel: string
+  p3: (string | null)[]
+  flags: Record<CellId, string>
+  note: string
+  model: string
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function parseFields(raw: any, n3: number, model: string): FieldsRead {
+  const flags: Record<CellId, string> = {}
+  const r3 = asArray(raw?.p3)
+  const p3: (string | null)[] = []
+  for (let i = 0; i < n3; i++) {
+    const { value, warn } = normalizeShort(r3[i])
+    p3.push(value)
+    if (warn) flags[`3.${i + 1}`] = warn
+  }
+  const names: Record<string, CellId> = { MA_DE: 'made', MA_PHACH: 'phach', SO_PHACH: 'phach', HO_TEN: 'name', STT: 'name', LOP: 'name' }
+  for (const u of asArray(raw?.uncertain)) {
+    const k = String(u).trim().toUpperCase()
+    if (names[k]) {
+      if (!flags[names[k]]) flags[names[k]] = `AI không chắc khi đọc ${k.replace('_', ' ').toLowerCase()}`
+      continue
+    }
+    const id = normalizeCellId(String(u))
+    if (id && id.startsWith('3.') && !flags[id]) flags[id] = 'AI không chắc (chữ mờ / gạch xoá / lệch ô)'
+  }
+  const str = (v: unknown) => String(v ?? '').trim()
+  return {
+    maDe: str(raw?.ma_de),
+    maPhach: str(raw?.ma_phach),
+    soPhach: str(raw?.so_phach),
+    name: str(raw?.ho_ten),
+    stt: str(raw?.stt).replace(/\D+/g, ''),
+    classLabel: str(raw?.lop),
+    p3,
+    flags,
+    note: str(raw?.ghi_chu),
+    model,
+  }
+}
+
+/**
+ * Đọc 1 phiếu tô ô. Phần I/II luôn đọc bằng xử lý ảnh; phần viết tay gửi AI
+ * (doubleCheck: 2 model đối chiếu). AI lỗi/hết lượt -> vẫn trả kết quả ô tô, đánh dấu phần viết tay để nhập tay.
+ */
+export async function readBubbleSheet(
+  dataUrl: string,
+  cfg: PaperConfig,
+  doubleCheck: boolean,
+): Promise<ReadResult & { checked: boolean }> {
+  const t = templateFor(cfg)
+  const { rgba, w, h } = await loadRgba(dataUrl)
+  const g = rgbaToGray(rgba, w, h, 2200)
+  let br: BubbleRead
+  try {
+    br = readBubbles(g, t, { n1: cfg.n1, n2: cfg.n2 })
+  } catch (e) {
+    if (e instanceof OmrError) throw new Error(e.message)
+    throw e
+  }
+  const answers = emptyAnswers(cfg)
+  answers.p1 = br.p1
+  answers.p2 = br.p2
+  const flags: Record<CellId, string> = { ...br.flags }
+  const overlay = overlayImage(g, br, t)
+
+  const img = handwritingImage(g, br, t).replace(/^data:image\/\w+;base64,/, '')
+  const body = { image: img, mode: 'fields', kind: cfg.sheet, n1: cfg.n1, n2: cfg.n2, n3: cfg.n3 }
+  let fields: FieldsRead | null = null
+  let checked = false
+  let aiError = ''
+  if (!doubleCheck) {
+    try {
+      const a = await callOmrRaw({ ...body, modelOffset: 0 })
+      fields = parseFields(a.data, cfg.n3, a.model)
+    } catch (e) {
+      aiError = (e as Error).message
+    }
+  } else {
+    const [ra, rb] = await Promise.allSettled([callOmrRaw({ ...body, modelOffset: 0 }), callOmrRaw({ ...body, modelOffset: 1 })])
+    const ok = [ra, rb].filter((x): x is PromiseFulfilledResult<{ data: unknown; model: string }> => x.status === 'fulfilled')
+    if (!ok.length) aiError = (ra as PromiseRejectedResult).reason?.message || 'AI lỗi'
+    else {
+      const a = parseFields(ok[0].value.data, cfg.n3, ok[0].value.model)
+      fields = a
+      if (ok.length === 2 && ok[0].value.model !== ok[1].value.model) {
+        const b = parseFields(ok[1].value.data, cfg.n3, ok[1].value.model)
+        checked = true
+        fields = { ...a, model: `${a.model} + ${b.model}`, flags: { ...b.flags, ...a.flags } }
+        const show = (v: string | null) => v || 'trống'
+        for (let i = 0; i < cfg.n3; i++) {
+          const x = a.p3[i],
+            y = b.p3[i]
+          const same = (!x && !y) || (!!x && !!y && (x === y || paperShortEqual(x, y)))
+          if (!same) fields.flags[`3.${i + 1}`] = `2 lần đọc khác nhau: ${show(x)} / ${show(y)}`
+        }
+        const n = (s: string) => s.replace(/\s+/g, '').toUpperCase()
+        if (n(a.maDe) !== n(b.maDe)) fields.flags['made'] = `Mã đề đọc 2 lần khác nhau: ${show(a.maDe)} / ${show(b.maDe)}`
+        if (cfg.sheet === 'school' && (normMaPhach(a.maPhach) !== normMaPhach(b.maPhach) || normSoPhach(a.soPhach) !== normSoPhach(b.soPhach)))
+          fields.flags['phach'] = `Phách đọc 2 lần khác nhau: ${a.maPhach || '?'} / ${a.soPhach || '?'} và ${b.maPhach || '?'} / ${b.soPhach || '?'}`
+        if (cfg.sheet === 'class' && stripVN(a.name) !== stripVN(b.name))
+          fields.flags['name'] = `Họ tên đọc 2 lần khác nhau: ${a.name || 'trống'} / ${b.name || 'trống'}`
+      }
+    }
+  }
+  if (fields) {
+    answers.p3 = fields.p3
+    Object.assign(flags, fields.flags)
+  } else {
+    flags['ai'] = `Chưa đọc được phần viết tay (mã đề${cfg.sheet === 'school' ? ', phách' : ', họ tên'}${cfg.n3 ? ', Phần III' : ''}): ${aiError}. Phần I, II vẫn đã đọc xong — cô nhập tay phần còn lại hoặc bấm Đọc lại sau.`
+  }
+  return {
+    name: fields?.name || '',
+    classLabel: fields?.classLabel || '',
+    maDe: fields?.maDe || '',
+    maPhach: fields?.maPhach || '',
+    soPhach: fields?.soPhach || '',
+    stt: fields?.stt || '',
+    answers,
+    flags,
+    note: fields?.note || '',
+    model: fields ? `Ô tô: xử lý ảnh · Chữ viết: ${fields.model}` : 'Ô tô: xử lý ảnh',
+    overlay,
+    checked,
+  }
+}
+
+// ---------------- ĐÁP ÁN TỪ BẢNG ĐÁP ÁN (PDF / ảnh) ----------------
+
+export interface KeyTableItem {
+  maDe: string
+  answers: PaperAnswers
+  flags: Record<CellId, string>
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function parseKeyTable(raw: any, cfg: PaperConfig): KeyTableItem[] {
+  const unc = asArray(raw?.uncertain).map((u) => String(u))
+  return asArray(raw?.keys).map((k0) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const k = k0 as any
+    const maDe = String(k?.ma_de ?? '').trim()
+    const parsed = parseAiRead({ p1: k?.p1, p2: k?.p2, p3: k?.p3 }, cfg)
+    const flags = { ...parsed.flags }
+    for (const u of unc) {
+      const [m, cell] = u.includes(':') ? u.split(':') : ['', u]
+      if (m.trim() !== maDe && m.trim() !== '') continue
+      const id = normalizeCellId(cell)
+      if (id && !flags[id]) flags[id] = 'AI không chắc khi đọc bảng đáp án'
+    }
+    return { maDe, answers: parsed.answers, flags }
+  })
+}
+
+function mergeKeyItems(list: KeyTableItem[], cfg: PaperConfig): KeyTableItem[] {
+  const map = new Map<string, KeyTableItem>()
+  for (const it of list) {
+    const cur = map.get(it.maDe)
+    if (!cur) {
+      map.set(it.maDe, { maDe: it.maDe, answers: fitAnswers(it.answers, cfg), flags: { ...it.flags } })
+      continue
+    }
+    // cùng mã đề xuất hiện ở nhiều trang: lấp chỗ trống, chỗ khác nhau thì đánh dấu
+    const a = cur.answers,
+      b = it.answers
+    for (let i = 0; i < cfg.n1; i++) {
+      if (!a.p1[i]) a.p1[i] = b.p1[i]
+      else if (b.p1[i] && b.p1[i] !== a.p1[i]) cur.flags[`1.${i + 1}`] = `Hai chỗ trong file ghi khác nhau: ${a.p1[i]} / ${b.p1[i]}`
+    }
+    for (let i = 0; i < cfg.n2; i++)
+      for (let j = 0; j < 4; j++) {
+        if (a.p2[i][j] === null) a.p2[i][j] = b.p2[i]?.[j] ?? null
+        else if (typeof b.p2[i]?.[j] === 'boolean' && b.p2[i][j] !== a.p2[i][j])
+          cur.flags[`2.${i + 1}${TF_KEYS[j]}`] = 'Hai chỗ trong file ghi khác nhau'
+      }
+    for (let i = 0; i < cfg.n3; i++) {
+      if (!a.p3[i]) a.p3[i] = b.p3[i]
+      else if (b.p3[i] && !paperShortEqual(a.p3[i]!, b.p3[i]!)) cur.flags[`3.${i + 1}`] = `Hai chỗ trong file ghi khác nhau: ${a.p3[i]} / ${b.p3[i]}`
+    }
+    Object.assign(cur.flags, it.flags)
+  }
+  return [...map.values()]
+}
+
+/**
+ * Đọc bảng đáp án từ các trang ảnh (PDF đã chuyển ảnh, hoặc ảnh chụp).
+ * Đọc 2 lần bằng 2 model và đối chiếu từng ô; trả về đáp án theo từng mã đề.
+ */
+export async function readKeyTable(images: string[], cfg: PaperConfig, onProgress?: (i: number) => void): Promise<KeyTableItem[]> {
+  const all: KeyTableItem[] = []
+  let lastErr = ''
+  for (let p = 0; p < images.length; p++) {
+    onProgress?.(p + 1)
+    const body = { image: images[p].replace(/^data:image\/\w+;base64,/, ''), mode: 'keytable', n1: cfg.n1, n2: cfg.n2, n3: cfg.n3 }
+    const [ra, rb] = await Promise.allSettled([callOmrRaw({ ...body, modelOffset: 0 }), callOmrRaw({ ...body, modelOffset: 1 })])
+    const ok = [ra, rb].filter((x): x is PromiseFulfilledResult<{ data: unknown; model: string }> => x.status === 'fulfilled')
+    if (!ok.length) {
+      lastErr = (ra as PromiseRejectedResult).reason?.message || 'AI lỗi'
+      continue
+    }
+    const A = parseKeyTable(ok[0].value.data, cfg)
+    if (ok.length === 2 && ok[0].value.model !== ok[1].value.model) {
+      const B = parseKeyTable(ok[1].value.data, cfg)
+      for (const a of A) {
+        const b = B.find((x) => x.maDe === a.maDe) || (A.length === 1 && B.length === 1 ? B[0] : undefined)
+        if (!b) {
+          a.flags['all'] = 'Lần đọc thứ hai không thấy mã đề này — hãy rà kĩ'
+          continue
+        }
+        const c = crossCheck(
+          { name: '', classLabel: '', maDe: a.maDe, answers: a.answers, flags: a.flags, note: '', model: '' },
+          { name: '', classLabel: '', maDe: b.maDe, answers: fitAnswers(b.answers, cfg), flags: {}, note: '', model: '' },
+          cfg,
+        )
+        delete c.flags['made']
+        a.flags = { ...b.flags, ...c.flags }
+      }
+    } else {
+      for (const a of A) a.flags['all'] = a.flags['all'] || 'Chỉ đọc được 1 lần (không có model thứ hai để đối chiếu) — hãy rà kĩ'
+    }
+    all.push(...A)
+  }
+  if (!all.length) throw new Error(lastErr || 'Không tìm thấy bảng đáp án trong file.')
+  return mergeKeyItems(all, cfg)
 }

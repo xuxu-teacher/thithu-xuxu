@@ -2,7 +2,8 @@ import { FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
-import { DEFAULT_CONFIG, PaperConfig } from '../utils/omr'
+import { DEFAULT_CONFIG, PaperConfig, SheetKind } from '../utils/omr'
+import { SCHOOL_LIMITS, autoPaperSize } from '../utils/sheetTemplates'
 
 interface BatchRow {
   id: string
@@ -59,16 +60,25 @@ export default function TeacherPaperGrading() {
       const v = cfg[k] as number
       if (!Number.isInteger(v) || v < 0) return setError('Số câu mỗi phần phải là số nguyên không âm.')
     }
-    if (cfg.n1 > 50 || cfg.n2 > 10 || cfg.n3 > 20) return setError('Tối đa 50 câu Phần 1, 10 câu Phần 2, 20 câu Phần 3.')
+    if (cfg.sheet === 'school') {
+      const L = SCHOOL_LIMITS
+      if (cfg.n1 > L.n1 || cfg.n2 > L.n2 || cfg.n3 > L.n3)
+        return setError(`Phiếu của trường có tối đa ${L.n1} câu Phần I, ${L.n2} câu Phần II, ${L.n3} câu Phần III.`)
+    } else if (cfg.n1 > 50 || cfg.n2 > 10 || cfg.n3 > 20) return setError('Tối đa 50 câu Phần 1, 10 câu Phần 2, 20 câu Phần 3.')
     if (cfg.n1 + cfg.n2 + cfg.n3 === 0) return setError('Đề phải có ít nhất 1 câu.')
     for (const k of ['p1', 'p2', 'p3'] as (keyof PaperConfig)[]) {
       const v = cfg[k] as number
       if (!Number.isFinite(v) || v < 0) return setError('Điểm mỗi câu phải là số không âm.')
     }
+    // Phiếu trường: nhận diện bằng phách; phiếu lớp: bằng họ tên, khổ giấy chọn tự động theo số câu
+    const finalCfg: PaperConfig =
+      cfg.sheet === 'school'
+        ? { ...cfg, identity: 'phach', paper: undefined }
+        : { ...cfg, sheet: 'class', identity: 'name', paper: autoPaperSize(cfg) }
     setSaving(true)
     const { data, error: err } = await supabase
       .from('paper_batches')
-      .insert({ title: title.trim(), class_id: classId || null, config: cfg, teacher_id: teacher!.id })
+      .insert({ title: title.trim(), class_id: classId || null, config: finalCfg, teacher_id: teacher!.id })
       .select('id')
       .single()
     setSaving(false)
@@ -89,10 +99,8 @@ export default function TeacherPaperGrading() {
     <div className="container">
       <h1>📷 Chấm phiếu trả lời giấy</h1>
       <p style={{ color: 'var(--muted)' }}>
-        Chụp ảnh, scan hoặc bật camera để máy đọc phiếu viết tay và chấm điểm. Phần 2 nhận cả "Đ/S" và "Đúng/Sai".{' '}
-        <a href="/templates/mau-phieu-tra-loi.docx" download>
-          Tải mẫu phiếu trả lời (Word)
-        </a>
+        Chụp ảnh, scan (PDF) hoặc bật camera để chấm phiếu tô ô. Phần I, II đọc ô tô bằng xử lý ảnh (không đoán); mã đề, phách, họ
+        tên và đáp số Phần III viết tay do AI đọc 2 lần đối chiếu. Ô nào chưa chắc đều tô vàng để cô quyết.
       </p>
 
       <div className="card">
@@ -104,7 +112,7 @@ export default function TeacherPaperGrading() {
               <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="VD: Kiểm tra giữa kì I – 12A1" required />
             </div>
             <div style={{ flex: 1, minWidth: 180 }}>
-              <label>Lớp (để máy khớp họ tên)</label>
+              <label>{cfg.sheet === 'school' ? 'Lớp (không bắt buộc)' : 'Lớp (để máy khớp họ tên)'}</label>
               <select value={classId} onChange={(e) => setClassId(e.target.value)}>
                 <option value="">— Không gắn lớp —</option>
                 {classes.map((c) => (
@@ -115,6 +123,52 @@ export default function TeacherPaperGrading() {
               </select>
             </div>
           </div>
+
+          <label>Loại phiếu trả lời</label>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
+            {(
+              [
+                ['class', '📝 Phiếu tô ô do web tạo', 'Bài kiểm tra tại lớp: đúng số câu của đề, có Họ tên – STT – Lớp – Mã đề. In từ trang đợt chấm.'],
+                ['school', '🏫 Phiếu của trường (đã cắt phách)', 'Phiếu in sẵn 40 – 6 – 8 câu của trường; nhận diện bài bằng Mã phách + Số phách.'],
+              ] as [SheetKind, string, string][]
+            ).map(([k, label, desc]) => (
+              <label
+                key={k}
+                style={{
+                  flex: 1,
+                  minWidth: 240,
+                  margin: 0,
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  cursor: 'pointer',
+                  fontWeight: 400,
+                  border: `2px solid ${cfg.sheet === k ? 'var(--primary)' : 'var(--border)'}`,
+                  background: cfg.sheet === k ? 'var(--primary-light)' : 'transparent',
+                }}
+              >
+                <input
+                  type="radio"
+                  name="sheet"
+                  checked={cfg.sheet === k}
+                  onChange={() =>
+                    setCfg((c) =>
+                      k === 'school'
+                        ? { ...c, sheet: k, n1: Math.min(c.n1, SCHOOL_LIMITS.n1), n2: Math.min(c.n2, SCHOOL_LIMITS.n2), n3: Math.min(c.n3, SCHOOL_LIMITS.n3) }
+                        : { ...c, sheet: k },
+                    )
+                  }
+                  style={{ width: 'auto', margin: '0 6px 0 0' }}
+                />
+                <b>{label}</b>
+                <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 2 }}>{desc}</div>
+              </label>
+            ))}
+          </div>
+          {cfg.sheet === 'class' && (
+            <p style={{ fontSize: 12.5, color: 'var(--muted)', margin: '0 0 6px' }}>
+              Khổ phiếu: {autoPaperSize(cfg) === 'A5' ? 'nửa trang A4 (in 2 phiếu/tờ, cắt đôi)' : 'cả trang A4'} — tự chọn theo số câu.
+            </p>
+          )}
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, marginTop: 4 }}>
             <div>
@@ -168,6 +222,7 @@ export default function TeacherPaperGrading() {
               <tr>
                 <th>Tên đợt</th>
                 <th>Lớp</th>
+                <th>Phiếu</th>
                 <th>Cấu trúc</th>
                 <th>Ngày tạo</th>
                 <th></th>
@@ -180,6 +235,7 @@ export default function TeacherPaperGrading() {
                     <Link to={`/teacher/paper-grading/${b.id}`}>{b.title}</Link>
                   </td>
                   <td>{classes.find((c) => c.id === b.class_id)?.class_name || '—'}</td>
+                  <td>{b.config.sheet === 'school' ? 'Trường (phách)' : b.config.sheet === 'class' ? 'Tô ô – lớp' : 'Viết tay (cũ)'}</td>
                   <td>
                     {b.config.n1} – {b.config.n2} – {b.config.n3}
                   </td>
@@ -196,7 +252,7 @@ export default function TeacherPaperGrading() {
               ))}
               {batches.length === 0 && (
                 <tr>
-                  <td colSpan={5} style={{ color: 'var(--muted)' }}>
+                  <td colSpan={6} style={{ color: 'var(--muted)' }}>
                     Chưa có đợt chấm nào.
                   </td>
                 </tr>

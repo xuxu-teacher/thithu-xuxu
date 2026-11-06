@@ -7,7 +7,7 @@
  *   GEMINI_API_KEY, GEMINI_MODELS (tuỳ chọn), ANTHROPIC_API_KEY (tuỳ chọn), CLAUDE_MODEL (tuỳ chọn)
  *   OMR_MODELS (tuỳ chọn) – danh sách model riêng cho chấm phiếu, ưu tiên hơn GEMINI_MODELS
  *
- * Body: { image: base64, mode: 'key'|'sheet', n1, n2, n3, modelOffset?: number }
+ * Body: { image: base64, mode: 'key'|'sheet'|'fields'|'keytable', kind?: 'school'|'class', n1, n2, n3, modelOffset?: number }
  *   modelOffset = 1: bắt đầu từ model thứ hai trong danh sách (dùng cho lần đọc đối chiếu)
  * Trả về: { data, provider, model }
  */
@@ -64,6 +64,50 @@ CHỈ TRẢ VỀ JSON đúng dạng sau (mảng p1 có đúng ${n1} phần tử,
 {"ho_ten":"","lop":"","ma_de":"","p1":["A",...],"p2":[["Đ","S","Đúng",""],...],"p3":["-1",...],"uncertain":["P1.9"],"ghi_chu":""}`
 }
 
+/** Phiếu tô ô: chỉ còn các ô VIẾT TAY (thông tin đầu phiếu + Phần III) cần AI đọc */
+function fieldsPrompt(kind: 'school' | 'class', n3: number): string {
+  const header =
+    kind === 'school'
+      ? `- PHẦN TRÊN: đầu phiếu của trường gồm các ô "MÃ ĐỀ", "Mã phách", "Điểm TN", "Điểm TL", "Tổng điểm", "Số phách", "Số tờ".
+  CHỈ đọc 3 ô: "MÃ ĐỀ" -> ma_de; "Mã phách" -> ma_phach (thường gồm chữ và số, VD "T106"); "Số phách" -> so_phach (thường là số, có thể viết mực đỏ, VD "01").
+  KHÔNG đọc Điểm TN, Điểm TL, Tổng điểm, Số tờ.`
+      : `- PHẦN TRÊN: hàng ô "Họ và tên", "STT", "Lớp", "Mã đề" (học sinh viết tay). Đọc lần lượt -> ho_ten, stt, lop, ma_de.
+  Họ tên tiếng Việt: chép đủ dấu, viết hoa chữ cái đầu mỗi từ.`
+  const p3 =
+    kind === 'school'
+      ? `- PHẦN DƯỚI: "PHẦN III." với dòng "Câu 1. ...... Câu 2. ...... … Câu 8. ......": đáp số viết tay trên dòng chấm ngay SAU chữ "Câu k." là đáp án câu k.`
+      : `- PHẦN DƯỚI: "PHẦN III." gồm các ô có nhãn "Câu 1" … "Câu ${n3}" ở trên; đáp số viết trong ô.`
+  return `Bạn là máy đọc chữ viết tay trên phiếu trả lời trắc nghiệm môn Toán (THPT Việt Nam).
+Ảnh gồm 2 phần đã cắt từ phiếu và nắn thẳng. Nhiệm vụ DUY NHẤT: chép lại CHÍNH XÁC chữ/số viết tay. KHÔNG giải toán, KHÔNG đoán, KHÔNG tự sửa.
+
+${header}
+${p3}
+  Chỉ đọc ${n3} câu đầu (Câu 1 … Câu ${n3}). Đáp số là số nguyên, số thập phân (dấu phẩy ","), có thể có dấu trừ "-".
+  Học sinh có thể viết phân số (VD 13 trên 4, hoặc 13/4): chép thành "13/4". Ô/dòng trống -> "".
+
+QUY TẮC
+1. Chú ý phân biệt 1 và 7, 4 và 9, 0 và 6, 5 và S, dấu phẩy và vết bẩn, dấu trừ và nét gạch chân/đường chấm in sẵn.
+2. Có gạch xoá rồi viết lại: lấy phần viết sau cùng (không bị gạch).
+3. Chữ in sẵn trên phiếu (nhãn, dấu chấm) không phải bài làm.
+4. Mọi ô bạn không chắc ≥ 95% phải có trong "uncertain" theo mã: "P3.<câu>", "MA_DE", "MA_PHACH", "SO_PHACH", "HO_TEN", "STT", "LOP".
+
+CHỈ TRẢ VỀ JSON (p3 có đúng ${n3} phần tử):
+{"ma_de":"","ma_phach":"","so_phach":"","ho_ten":"","stt":"","lop":"","p3":["",...],"uncertain":[],"ghi_chu":""}`
+}
+
+/** Ảnh/trang PDF có BẢNG ĐÁP ÁN của đề (một hoặc nhiều mã đề) */
+function keyTablePrompt(n1: number, n2: number, n3: number): string {
+  return `Bạn đọc BẢNG ĐÁP ÁN của đề kiểm tra môn Toán THPT (Việt Nam) trong ảnh. KHÔNG giải toán, chỉ chép đáp án có sẵn.
+Đề có 3 phần: Phần I ${n1} câu trắc nghiệm 4 phương án (A/B/C/D); Phần II ${n2} câu Đúng/Sai, mỗi câu 4 ý a), b), c), d); Phần III ${n3} câu trả lời ngắn (đáp số).
+Bảng có thể trình bày nhiều kiểu: "1C 2D 3A…", bảng nhiều cột, "Câu 1: a) Đ b) S…", "a-Đ, b-S", "ĐSSĐ", bảng theo nhiều mã đề (mỗi mã đề một dòng/cột)…
+- Nếu ảnh có nhiều mã đề: trả mỗi mã đề một phần tử trong "keys". Không thấy mã đề thì ma_de = "".
+- Phần II ghi "Đ" hoặc "S" cho từng ý (Đúng/True -> "Đ", Sai/False -> "S").
+- Phần III: chép đáp số, giữ dấu "-" và dấu phẩy thập phân.
+- Câu không có trong ảnh -> "" (KHÔNG tự điền). Ảnh không có bảng đáp án -> "keys": [].
+- Ô không chắc ≥ 95% đưa vào "uncertain" dạng "<mã đề>:P1.<câu>", "<mã đề>:P2.<câu><ý>", "<mã đề>:P3.<câu>".
+CHỈ TRẢ VỀ JSON: {"keys":[{"ma_de":"101","p1":["A",...${n1} phần tử],"p2":[["Đ","S","Đ","S"],...${n2} mảng],"p3":["-1,5",...${n3} phần tử]}],"uncertain":[],"ghi_chu":""}`
+}
+
 async function geminiRequest(model: string, apiKey: string, system: string, image: string, highRes: boolean) {
   const generationConfig: Record<string, unknown> = { temperature: 0, responseMimeType: 'application/json' }
   // Độ phân giải ảnh cao giúp đọc ô chữ viết tay nhỏ (model cũ không hỗ trợ -> gọi lại không có tham số)
@@ -76,7 +120,7 @@ async function geminiRequest(model: string, apiKey: string, system: string, imag
       contents: [
         {
           role: 'user',
-          parts: [{ inline_data: { mime_type: 'image/jpeg', data: image } }, { text: 'Đọc phiếu trả lời trong ảnh và trả JSON.' }],
+          parts: [{ inline_data: { mime_type: 'image/jpeg', data: image } }, { text: 'Đọc ảnh theo hướng dẫn và trả JSON.' }],
         },
       ],
       generationConfig,
@@ -110,7 +154,7 @@ async function callClaude(model: string, apiKey: string, system: string, image: 
     headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
     body: JSON.stringify({
       model,
-      max_tokens: 2000,
+      max_tokens: 4000,
       temperature: 0,
       system,
       messages: [
@@ -118,7 +162,7 @@ async function callClaude(model: string, apiKey: string, system: string, image: 
           role: 'user',
           content: [
             { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } },
-            { type: 'text', text: 'Đọc phiếu trả lời trong ảnh. Chỉ trả về JSON, không giải thích, không markdown.' },
+            { type: 'text', text: 'Đọc ảnh theo hướng dẫn. Chỉ trả về JSON, không giải thích, không markdown.' },
           ],
         },
       ],
@@ -170,12 +214,18 @@ export default async function handler(req: Req, res: Res) {
   }
   const image = typeof body?.image === 'string' ? body.image : ''
   if (image.length < 1000) return res.status(400).json({ error: 'Thiếu ảnh phiếu.' })
-  const mode: 'key' | 'sheet' = body?.mode === 'key' ? 'key' : 'sheet'
   const n1 = clampInt(body?.n1, 12, 0, 50)
   const n2 = clampInt(body?.n2, 4, 0, 10)
   const n3 = clampInt(body?.n3, 6, 0, 20)
   const offset = clampInt(body?.modelOffset, 0, 0, 10)
-  const system = systemPrompt(n1, n2, n3, mode)
+  // mode: 'key' | 'sheet' (phiếu viết tay kiểu cũ), 'fields' (phiếu tô ô: chỉ đọc chữ viết tay), 'keytable' (bảng đáp án)
+  const m = String(body?.mode || 'sheet')
+  const system =
+    m === 'fields'
+      ? fieldsPrompt(body?.kind === 'class' ? 'class' : 'school', n3)
+      : m === 'keytable'
+        ? keyTablePrompt(n1, n2, n3)
+        : systemPrompt(n1, n2, n3, m === 'key' ? 'key' : 'sheet')
 
   const geminiKey = env.GEMINI_API_KEY
   const claudeKey = env.ANTHROPIC_API_KEY
