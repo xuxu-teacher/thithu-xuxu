@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
-import { EssayAnswerView, Question, ScoringMethod, StudentAnswer, MCQOption, TrueFalseOption } from '../types'
+import { EssayAnswerView, ExamFilesForStudent, Question, ScoringMethod, StudentAnswer, MCQOption, TrueFalseOption } from '../types'
 import { normalizeMcqKey, scoreQuestion } from '../utils/scoring'
-import { downloadPdfFromUrl } from '../utils/examPdf'
+import { downloadPdfFromUrl, generateExamPdf } from '../utils/examPdf'
+import ExamFileButtons from '../components/ExamFileButtons'
 import MathRenderer from '../components/MathRenderer'
 import SimilarPracticeWidget from '../components/SimilarPracticeWidget'
 import EssayFeedbackView, { EssayImages } from '../components/EssayFeedbackView'
@@ -31,9 +32,12 @@ export default function StudentResult() {
   const [essays, setEssays] = useState<EssayAnswerView[]>([])
   const [gradingNote, setGradingNote] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
-  const [pdfUrl, setPdfUrl] = useState<string | null>(null)
+  // File đính kèm: máy chủ chỉ trả URL khi học sinh ĐÃ nộp bài (RPC get_exam_files)
+  const [files, setFiles] = useState<{ source: string | null; solution: string | null }>({ source: null, solution: null })
+  const [serverSubmitted, setServerSubmitted] = useState(false)
+  const [filesErr, setFilesErr] = useState<string | null>(null)
   const [examTitle, setExamTitle] = useState('')
-  const [pdfBusy, setPdfBusy] = useState(false)
+  const [genBusy, setGenBusy] = useState<string | null>(null)
   const gradingStarted = useRef(false)
   const polls = useRef(0)
 
@@ -72,9 +76,19 @@ export default function StudentResult() {
         supabase.rpc('get_exam_questions', { p_exam_id: examId, p_student_id: student!.id }),
       ])
       await loadAttempt()
-      // Link PDF đề: máy chủ chỉ trả khi học sinh ĐÃ nộp bài (get_exam_pdf_url), chưa nộp -> null.
-      const { data: url } = await supabase.rpc('get_exam_pdf_url', { p_exam_id: examId, p_student_id: student!.id })
-      setPdfUrl((url as string | null) || null)
+      // File đề + lời giải: máy chủ chỉ trả URL khi học sinh ĐÃ nộp bài; chưa nộp -> null.
+      const { data: f, error: fErr } = await supabase
+        .rpc('get_exam_files', { p_exam_id: examId, p_student_id: student!.id })
+        .maybeSingle()
+      if (fErr) {
+        // Trước đây lỗi này bị nuốt im lặng -> nút tải biến mất mà không ai biết vì sao
+        console.error('get_exam_files', fErr)
+        setFilesErr('Chưa lấy được file đính kèm (' + fErr.message + ').')
+      } else {
+        const ff = f as ExamFilesForStudent | null
+        setServerSubmitted(!!ff?.has_submitted)
+        setFiles({ source: ff?.source_url || null, solution: ff?.solution_url || null })
+      }
       setExamTitle(((examInfo as { title?: string } | null)?.title) || 'de-thi')
       const qList = (qs as Question[]) || []
       setScoringMethod(((examInfo as { scoring_method?: ScoringMethod } | null)?.scoring_method) || 'ministry_partial')
@@ -254,20 +268,41 @@ export default function StudentResult() {
           </>
         )}
         {gradingNote && <div className="explanation">{gradingNote}</div>}
-        <div className="no-print" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
-          {attempt?.status === 'submitted' && pdfUrl && (
-            <button
-              className="btn"
-              disabled={pdfBusy}
-              onClick={async () => {
-                setPdfBusy(true)
-                await downloadPdfFromUrl(pdfUrl, examTitle)
-                setPdfBusy(false)
-              }}
-            >
-              {pdfBusy ? '⏳ Đang tải...' : '📄 Tải đề thi PDF (để làm lại)'}
-            </button>
-          )}
+        {(attempt?.status === 'submitted' || serverSubmitted) && (
+          <div className="no-print" style={{ marginTop: 10 }}>
+            <ExamFileButtons
+              title={examTitle}
+              sourceUrl={files.source}
+              solutionUrl={files.solution}
+              error={filesErr}
+              fallback={
+                !files.source && questions.length > 0
+                  ? {
+                      label: genBusy || '🧾 Tạo bản PDF đề từ web (không đáp án)',
+                      busy: !!genBusy,
+                      onClick: async () => {
+                        // Đề cũ chưa có file: dựng PDF ngay trên máy học sinh từ câu hỏi đã hiển thị
+                        setGenBusy('⏳ Đang tạo PDF...')
+                        try {
+                          const blob = await generateExamPdf(examTitle, questions, {
+                            onProgress: (m) => setGenBusy('⏳ ' + m),
+                          })
+                          const url = URL.createObjectURL(blob)
+                          await downloadPdfFromUrl(url, examTitle)
+                          setTimeout(() => URL.revokeObjectURL(url), 10000)
+                        } catch (e) {
+                          alert('Không tạo được PDF: ' + (e as Error).message)
+                        } finally {
+                          setGenBusy(null)
+                        }
+                      },
+                    }
+                  : undefined
+              }
+            />
+          </div>
+        )}
+        <div className="no-print" style={{ marginTop: 8 }}>
           <button className="btn secondary" onClick={() => window.print()}>
             🖨️ In trang kết quả
           </button>

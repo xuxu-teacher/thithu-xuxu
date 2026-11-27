@@ -9,7 +9,7 @@ import { MCQOption, QuestionPart, ScoringMethod, TrueFalseOption } from '../type
 import MathRenderer from '../components/MathRenderer'
 import ExamPointsSummary from '../components/ExamPointsSummary'
 import { DEFAULT_POINTS, hasEssay, pointsByPart } from '../utils/examParts'
-import { generateExamPdf, uploadExamPdf } from '../utils/examPdf'
+import { ACCEPT_EXAM_FILE, ExamFileKind, generateExamPdf, isAcceptedExamFile, uploadExamFile } from '../utils/examPdf'
 
 type ExamFormat = 'three_part' | 'four_part'
 
@@ -48,9 +48,11 @@ export default function TeacherExamCreate() {
     searchParams.get('format') === 'four_part' ? 'four_part' : 'three_part',
   )
   const [graceMinutes, setGraceMinutes] = useState(10)
-  // File PDF đề gốc (nếu cô có) — học sinh tải sau khi nộp bài. Không có -> tự tạo PDF từ câu hỏi.
-  const [pdfFile, setPdfFile] = useState<File | null>(null)
-  const [autoPdf, setAutoPdf] = useState(true)
+  // Tài liệu đính kèm (học sinh tải sau khi nộp bài): Ô 1 File Đề thi, Ô 2 File Lời giải chi tiết (PDF/Word).
+  // Ô nào không chọn file thì có thể tự tạo PDF từ câu hỏi khi lưu đề.
+  const [attach, setAttach] = useState<Record<ExamFileKind, File | null>>({ source: null, solution: null })
+  const [autoGen, setAutoGen] = useState<Record<ExamFileKind, boolean>>({ source: true, solution: true })
+  const [attachErr, setAttachErr] = useState<string | null>(null)
   const [saveStep, setSaveStep] = useState<string | null>(null)
   const fourPart = format === 'four_part'
 
@@ -91,9 +93,9 @@ export default function TeacherExamCreate() {
     if (!file) return
     // File đề gốc là PDF: không tách câu được từ PDF -> giữ làm file đề cho học sinh tải sau khi thi.
     if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
-      setPdfFile(file)
+      setAttach((a) => ({ ...a, source: file }))
       setParseNotice(
-        `Đã nhận file PDF "${file.name}" làm file đề cho học sinh tải sau khi thi (tự tải lên khi lưu đề). ` +
+        `Đã gắn file PDF "${file.name}" vào Ô 1 · File Đề thi (tự tải lên khi lưu đề). ` +
           'Câu hỏi và đáp án để chấm điểm vẫn cần tải từ file Word (.docx) hoặc soạn thủ công bên dưới.',
       )
       e.target.value = ''
@@ -244,22 +246,31 @@ export default function TeacherExamCreate() {
       const { error: qErr } = await supabase.from('questions').insert(rows)
       if (qErr) throw qErr
 
-      // File PDF đề: ưu tiên file PDF gốc; không có thì tự tạo từ câu hỏi (không đáp án/lời giải).
-      // Lỗi ở bước này KHÔNG làm hỏng đề đã lưu — cô tạo lại được ở trang Sửa đề.
-      if (pdfFile || autoPdf) {
+      // Tài liệu đính kèm: ưu tiên file cô chọn; không có thì tự tạo PDF từ câu hỏi (nếu bật).
+      // Lỗi ở bước này KHÔNG làm hỏng đề đã lưu — cô bổ sung được ở trang Sửa đề.
+      const attachWarns: string[] = []
+      const hasExplanations = questions.some((q) => (q.explanation_html || '').trim() !== '')
+      for (const kind of ['source', 'solution'] as ExamFileKind[]) {
+        const label = kind === 'source' ? 'đề thi' : 'lời giải chi tiết'
+        const f = attach[kind]
         try {
-          if (pdfFile) {
-            setSaveStep('Đang tải file PDF đề lên...')
-            await uploadExamPdf(exam.id, teacher!.id, pdfFile, false)
-          } else {
-            setSaveStep('Đang tạo file PDF đề thi...')
-            const blob = await generateExamPdf(title || 'Đề thi', questions, { onProgress: setSaveStep })
-            await uploadExamPdf(exam.id, teacher!.id, blob, true)
+          if (f) {
+            setSaveStep(`Đang tải file ${label} lên...`)
+            await uploadExamFile(exam.id, teacher!.id, kind, f, { fileName: f.name })
+          } else if (autoGen[kind] && (kind === 'source' || hasExplanations)) {
+            setSaveStep(`Đang tạo file PDF ${label}...`)
+            const blob = await generateExamPdf(title || 'Đề thi', questions, {
+              withSolution: kind === 'solution',
+              onProgress: setSaveStep,
+            })
+            await uploadExamFile(exam.id, teacher!.id, kind, blob, { generated: true })
           }
         } catch (pe: any) {
-          alert('Đề đã lưu, nhưng chưa có file PDF: ' + (pe.message || pe) + '\nVào "Sửa đề" → mục "File PDF đề thi" để tạo lại.')
+          attachWarns.push(`Chưa có file ${label}: ` + (pe.message || pe))
         }
       }
+      if (attachWarns.length)
+        alert('Đề đã lưu. ' + attachWarns.join('\n') + '\nVào "Sửa đề" → mục "Tài liệu đính kèm" để bổ sung.')
 
       navigate(`/teacher/classes/${classId}`)
     } catch (err: any) {
@@ -444,22 +455,61 @@ export default function TeacherExamCreate() {
           {parsing && <p>Đang xử lý file...</p>}
           {parseNotice && <div className="explanation">{parseNotice}</div>}
           <div className="explanation" style={{ marginTop: 8 }}>
-            <b>File PDF đề cho học sinh tải sau khi thi:</b>{' '}
-            {pdfFile ? (
-              <>
-                dùng file gốc <b>{pdfFile.name}</b>{' '}
-                <button type="button" className="btn secondary" style={{ padding: '2px 10px', fontSize: 12 }} onClick={() => setPdfFile(null)}>
-                  Bỏ file này
-                </button>
-              </>
-            ) : (
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, margin: 0 }}>
-                <input type="checkbox" style={{ width: 'auto', marginBottom: 0 }} checked={autoPdf} onChange={(e) => setAutoPdf(e.target.checked)} />
-                Tự tạo PDF từ câu hỏi (chỉ đề bài, không đáp án/lời giải) khi lưu đề
-              </label>
-            )}
+            <b>Tài liệu đính kèm cho học sinh (chỉ mở sau khi nộp bài):</b>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 6 }}>
+              {(['source', 'solution'] as ExamFileKind[]).map((kind) => {
+                const f = attach[kind]
+                const label = kind === 'source' ? 'Ô 1 · File Đề thi' : 'Ô 2 · File Lời giải chi tiết'
+                return (
+                  <div key={kind} style={{ flex: '1 1 260px', border: '1px solid var(--border, #e5e7eb)', borderRadius: 8, padding: 8 }}>
+                    <div style={{ fontWeight: 700 }}>{kind === 'source' ? '📄' : '📘'} {label} (PDF/Word)</div>
+                    {f ? (
+                      <div style={{ fontSize: 13 }}>
+                        Đã chọn <b>{f.name}</b>{' '}
+                        <button
+                          type="button"
+                          className="btn secondary"
+                          style={{ padding: '2px 10px', fontSize: 12 }}
+                          onClick={() => setAttach((a) => ({ ...a, [kind]: null }))}
+                        >
+                          Bỏ
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <input
+                          type="file"
+                          accept={ACCEPT_EXAM_FILE}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0]
+                            e.target.value = ''
+                            if (!file) return
+                            if (!isAcceptedExamFile(file)) return setAttachErr('Chỉ nhận file .pdf, .docx hoặc .doc')
+                            setAttachErr(null)
+                            setAttach((a) => ({ ...a, [kind]: file }))
+                          }}
+                        />
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 6, margin: 0, fontSize: 13 }}>
+                          <input
+                            type="checkbox"
+                            style={{ width: 'auto', marginBottom: 0 }}
+                            checked={autoGen[kind]}
+                            onChange={(e) => setAutoGen((g) => ({ ...g, [kind]: e.target.checked }))}
+                          />
+                          {kind === 'source'
+                            ? 'Không có file: tự tạo PDF đề từ câu hỏi (không đáp án)'
+                            : 'Không có file: tự tạo PDF lời giải từ câu hỏi (nếu đề có lời giải)'}
+                        </label>
+                      </>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+            {attachErr && <div style={{ fontSize: 12.5, color: 'var(--danger)' }}>{attachErr}</div>}
             <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-              Có file PDF đề gốc? Chọn file .pdf ở ô phía trên. Học sinh chỉ thấy nút tải sau khi đã nộp bài.
+              Chọn file .pdf ở ô tải đề phía trên sẽ tự gắn vào Ô 1. Lưu ý: file Word dùng để tách câu thường có cả đáp án —
+              đừng gắn nó vào Ô 1.
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

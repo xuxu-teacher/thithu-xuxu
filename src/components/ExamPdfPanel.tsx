@@ -1,26 +1,72 @@
 import { ChangeEvent, useState } from 'react'
-import { PdfQuestion, generateExamPdf, removeExamPdf, uploadExamPdf } from '../utils/examPdf'
+import {
+  ACCEPT_EXAM_FILE,
+  ExamFileKind,
+  PdfQuestion,
+  fileExt,
+  generateExamPdf,
+  isAcceptedExamFile,
+  removeExamFile,
+  uploadExamFile,
+} from '../utils/examPdf'
 
-export interface ExamPdfState {
+export interface ExamFileState {
   url: string | null
   path: string | null
   generated: boolean
 }
+/** Giữ tên cũ cho tương thích */
+export type ExamPdfState = ExamFileState
+
+export interface ExamFilesState {
+  source: ExamFileState
+  solution: ExamFileState
+}
+
+export const EMPTY_FILE: ExamFileState = { url: null, path: null, generated: false }
 
 interface Props {
   examId: string
   teacherId: string
   title: string
   questions: PdfQuestion[]
-  pdf: ExamPdfState
-  onChange: (next: ExamPdfState) => void
+  files: ExamFilesState
+  onChange: (next: ExamFilesState) => void
 }
 
-/**
- * Khung "File PDF đề thi" ở trang Sửa đề: xem trước, tải file PDF gốc thay thế,
- * tạo lại PDF từ câu hỏi (không đáp án), hoặc gỡ file. Học sinh chỉ tải được sau khi nộp bài.
- */
-export default function ExamPdfPanel({ examId, teacherId, title, questions, pdf, onChange }: Props) {
+const META: Record<ExamFileKind, { label: string; icon: string; desc: string; genLabel: string }> = {
+  source: {
+    label: 'Ô 1 · File Đề thi',
+    icon: '📄',
+    desc: 'Chỉ đề bài, để học sinh in ra làm lại. Nhận PDF hoặc Word.',
+    genLabel: 'Tạo PDF đề từ câu hỏi (không đáp án)',
+  },
+  solution: {
+    label: 'Ô 2 · File Lời giải chi tiết',
+    icon: '📘',
+    desc: 'Đáp án và lời giải để học sinh đối chiếu cách giải. Nhận PDF hoặc Word.',
+    genLabel: 'Tạo PDF lời giải từ câu hỏi (đáp án + lời giải)',
+  },
+}
+
+function FileSlot({
+  kind,
+  examId,
+  teacherId,
+  title,
+  questions,
+  file,
+  onChange,
+}: {
+  kind: ExamFileKind
+  examId: string
+  teacherId: string
+  title: string
+  questions: PdfQuestion[]
+  file: ExamFileState
+  onChange: (f: ExamFileState) => void
+}) {
+  const m = META[kind]
   const [busy, setBusy] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
 
@@ -37,70 +83,113 @@ export default function ExamPdfPanel({ examId, teacherId, title, questions, pdf,
   }
 
   function onPick(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]
+    const f = e.target.files?.[0]
     e.target.value = ''
-    if (!file) return
-    if (file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name)) return setErr('Chỉ nhận file .pdf')
-    run('Đang tải file PDF lên...', async () => {
-      const r = await uploadExamPdf(examId, teacherId, file, false, pdf.path)
+    if (!f) return
+    if (!isAcceptedExamFile(f)) return setErr('Chỉ nhận file .pdf, .docx hoặc .doc')
+    run('Đang tải file lên...', async () => {
+      const r = await uploadExamFile(examId, teacherId, kind, f, { fileName: f.name, oldPath: file.path })
       onChange({ url: r.url, path: r.path, generated: false })
     })
   }
 
   function onGenerate() {
     if (questions.length === 0) return setErr('Đề chưa có câu hỏi.')
-    if (pdf.url && !pdf.generated && !window.confirm('Đề đang dùng file PDF gốc cô tải lên. Thay bằng PDF tạo từ câu hỏi?')) return
+    if (file.url && !file.generated && !window.confirm('Ô này đang dùng file cô tải lên. Thay bằng PDF tạo từ câu hỏi?')) return
     run('Đang tạo PDF...', async () => {
-      const blob = await generateExamPdf(title || 'Đề thi', questions, { onProgress: setBusy })
-      const r = await uploadExamPdf(examId, teacherId, blob, true, pdf.path)
+      const blob = await generateExamPdf(title || 'Đề thi', questions, {
+        withSolution: kind === 'solution',
+        onProgress: setBusy,
+      })
+      const r = await uploadExamFile(examId, teacherId, kind, blob, { generated: true, oldPath: file.path })
       onChange({ url: r.url, path: r.path, generated: true })
     })
   }
 
   function onRemove() {
-    if (!window.confirm('Gỡ file PDF của đề này? Học sinh sẽ không tải được nữa.')) return
+    if (!window.confirm(`Gỡ ${m.label.replace(/^Ô \d · /, '').toLowerCase()}? Học sinh sẽ không tải được nữa.`)) return
     run('Đang gỡ...', async () => {
-      await removeExamPdf(examId, pdf.path)
+      await removeExamFile(examId, kind, file.path)
       onChange({ url: null, path: null, generated: false })
     })
   }
 
   return (
-    <div className="card">
-      <h2>File PDF đề thi (học sinh tải sau khi nộp bài)</h2>
-      <p style={{ fontSize: 13, marginTop: 0 }}>
-        Học sinh chỉ thấy nút <b>"Tải đề thi PDF (để làm lại)"</b> sau khi đã nộp bài đề này. File chỉ gồm đề bài, không
-        có đáp án và lời giải.
-      </p>
-      {pdf.url ? (
-        <p style={{ fontSize: 13 }}>
-          Đang dùng: <b>{pdf.generated ? 'PDF tạo tự động từ câu hỏi' : 'File PDF gốc cô tải lên'}</b> ·{' '}
-          <a href={pdf.url} target="_blank" rel="noreferrer">
+    <div style={{ border: '1px solid var(--border, #e5e7eb)', borderRadius: 10, padding: 12, flex: '1 1 300px' }}>
+      <div style={{ fontWeight: 700 }}>
+        {m.icon} {m.label}
+      </div>
+      <div style={{ fontSize: 12.5, color: 'var(--muted)', marginBottom: 6 }}>{m.desc}</div>
+      {file.url ? (
+        <div style={{ fontSize: 13, marginBottom: 6 }}>
+          ✅ Đã đính kèm{' '}
+          <b>
+            {file.generated ? 'PDF tạo tự động' : `file ${fileExt(file.url).toUpperCase()} cô tải lên`}
+          </b>{' '}
+          ·{' '}
+          <a href={file.url} target="_blank" rel="noreferrer">
             👁 Xem trước
           </a>
-          {pdf.generated && (
-            <span style={{ color: 'var(--muted)' }}> · tự tạo lại mỗi lần lưu đề (để khớp nội dung đã sửa)</span>
+          {file.generated && (
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>Tự tạo lại mỗi lần lưu đề để khớp nội dung đã sửa.</div>
           )}
-        </p>
+        </div>
       ) : (
-        <p style={{ fontSize: 13, color: 'var(--warn)' }}>Chưa có file PDF — học sinh chưa tải được đề.</p>
+        <div style={{ fontSize: 13, color: 'var(--warn)', marginBottom: 6 }}>Chưa đính kèm — học sinh sẽ thấy nút mờ.</div>
       )}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <label className="btn secondary" style={{ display: 'inline-flex', cursor: busy ? 'default' : 'pointer' }}>
-          📎 {pdf.url ? 'Thay bằng file PDF khác' : 'Tải file PDF gốc lên'}
-          <input type="file" accept="application/pdf,.pdf" style={{ display: 'none' }} disabled={!!busy} onChange={onPick} />
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        <label className="btn secondary" style={{ display: 'inline-flex', cursor: busy ? 'default' : 'pointer', fontSize: 13 }}>
+          📎 {file.url ? 'Thay file khác' : 'Tải file lên (PDF/Word)'}
+          <input type="file" accept={ACCEPT_EXAM_FILE} style={{ display: 'none' }} disabled={!!busy} onChange={onPick} />
         </label>
-        <button type="button" className="btn secondary" onClick={onGenerate} disabled={!!busy}>
-          🧾 {pdf.url && pdf.generated ? 'Tạo lại PDF từ câu hỏi' : 'Tạo PDF từ câu hỏi (không đáp án)'}
+        <button type="button" className="btn secondary" style={{ fontSize: 13 }} onClick={onGenerate} disabled={!!busy}>
+          🧾 {file.url && file.generated ? 'Tạo lại PDF' : m.genLabel}
         </button>
-        {pdf.url && (
-          <button type="button" className="btn danger" onClick={onRemove} disabled={!!busy}>
-            Gỡ file PDF
+        {file.url && (
+          <button type="button" className="btn danger" style={{ fontSize: 13 }} onClick={onRemove} disabled={!!busy}>
+            Gỡ
           </button>
         )}
       </div>
-      {busy && <p style={{ fontSize: 13 }}>⏳ {busy}</p>}
-      {err && <p style={{ fontSize: 13, color: 'var(--danger)' }}>{err}</p>}
+      {busy && <p style={{ fontSize: 13, margin: '6px 0 0' }}>⏳ {busy}</p>}
+      {err && <p style={{ fontSize: 13, color: 'var(--danger)', margin: '6px 0 0' }}>{err}</p>}
+    </div>
+  )
+}
+
+/**
+ * Khung "Tài liệu đính kèm" ở trang Sửa đề: 2 ô tách biệt — File Đề thi & File Lời giải chi tiết.
+ * Mỗi ô: tải lên bổ sung / thay thế (PDF hoặc Word), xem trước, tạo PDF từ câu hỏi, gỡ.
+ * Học sinh chỉ nhận link sau khi đã nộp bài (RPC get_exam_files / list_submitted_exam_files).
+ */
+export default function ExamPdfPanel({ examId, teacherId, title, questions, files, onChange }: Props) {
+  return (
+    <div className="card">
+      <h2>Tài liệu đính kèm cho học sinh (mở sau khi nộp bài)</h2>
+      <p style={{ fontSize: 13, marginTop: 0 }}>
+        Học sinh <b>chưa thi</b> không thấy và không nhận được link của cả hai file. Sau khi <b>nộp bài</b>, học sinh có nút{' '}
+        <b>"Tải file Đề thi"</b> và <b>"Tải file Lời giải chi tiết"</b> ở trang Kết quả và trang chủ.
+      </p>
+      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+        <FileSlot
+          kind="source"
+          examId={examId}
+          teacherId={teacherId}
+          title={title}
+          questions={questions}
+          file={files.source}
+          onChange={(f) => onChange({ ...files, source: f })}
+        />
+        <FileSlot
+          kind="solution"
+          examId={examId}
+          teacherId={teacherId}
+          title={title}
+          questions={questions}
+          file={files.solution}
+          onChange={(f) => onChange({ ...files, solution: f })}
+        />
+      </div>
     </div>
   )
 }

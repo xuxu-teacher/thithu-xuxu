@@ -55,6 +55,16 @@ export interface Exam {
   source_pdf_url?: string | null // link PDF đề (HS chỉ nhận qua RPC get_exam_pdf_url sau khi nộp)
   source_pdf_path?: string | null // đường dẫn trong bucket exam-files
   source_pdf_generated?: boolean // true = web tự tạo từ câu hỏi; false = file PDF gốc GV tải lên
+  solution_pdf_url?: string | null // link file LỜI GIẢI CHI TIẾT (PDF/Word) — HS chỉ nhận sau khi nộp
+  solution_pdf_path?: string | null
+  solution_pdf_generated?: boolean
+}
+
+/** Kết quả RPC get_exam_files: URL luôn null khi học sinh chưa nộp bài. */
+export interface ExamFilesForStudent {
+  has_submitted: boolean
+  source_url: string | null
+  solution_url: string | null
 }
 
 export interface ClassRoom {

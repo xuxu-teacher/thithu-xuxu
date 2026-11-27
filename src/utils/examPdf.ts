@@ -20,6 +20,29 @@ export interface PdfQuestion {
   content_html: string
   options: MCQOption[] | TrueFalseOption[] | null
   points: number
+  correct_answer?: string | null
+  explanation_html?: string | null
+}
+
+/** 'source' = File đề thi (cột source_pdf_*), 'solution' = File lời giải chi tiết (cột solution_pdf_*) */
+export type ExamFileKind = 'source' | 'solution'
+
+export const ACCEPT_EXAM_FILE =
+  '.pdf,.docx,.doc,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword'
+
+const MIME_BY_EXT: Record<string, string> = {
+  pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  doc: 'application/msword',
+}
+
+export function fileExt(nameOrUrl: string): string {
+  const m = (nameOrUrl || '').split('?')[0].match(/\.([a-z0-9]+)$/i)
+  return m ? m[1].toLowerCase() : 'pdf'
+}
+
+export function isAcceptedExamFile(f: File): boolean {
+  return ['pdf', 'docx', 'doc'].includes(fileExt(f.name))
 }
 
 const PAGE_W = 794 // A4 ở 96dpi
@@ -36,7 +59,25 @@ function stripAnswerMarks(html: string): string {
   return (html || '').replace(/<\/?u>/gi, '')
 }
 
-function questionBlock(q: PdfQuestion, label: string): string {
+function solutionBlock(q: PdfQuestion): string {
+  let key = ''
+  if (q.part === 'mcq' && q.correct_answer) key = `Chọn ${esc(q.correct_answer.trim().toUpperCase())}`
+  else if (q.part === 'short_answer' && q.correct_answer) key = `Đáp số: ${esc(q.correct_answer)}`
+  else if (q.part === 'true_false')
+    key = ((q.options as TrueFalseOption[]) || [])
+      .map((o) => `${esc(o.key)}) ${o.correct === true || String(o.correct) === 'true' ? 'Đúng' : 'Sai'}`)
+      .join(' &nbsp; ')
+  const ex = (q.explanation_html || '').trim()
+  if (!key && !ex) return ''
+  return (
+    `<div style="margin:4px 0 0 12px;padding-left:8px;border-left:3px solid #999">` +
+    (key ? `<div><b>Đáp án:</b> ${key}</div>` : '') +
+    (ex ? `<div><b>Lời giải:</b> ${ex}</div>` : '') +
+    `</div>`
+  )
+}
+
+function questionBlock(q: PdfQuestion, label: string, withSolution = false): string {
   let body = `<div><b>${esc(label)}.</b> ${stripAnswerMarks(q.content_html)}</div>`
   if (q.part === 'mcq') {
     const opts = ((q.options as MCQOption[]) || []).filter((o) => (o.html || '').trim() !== '')
@@ -56,10 +97,11 @@ function questionBlock(q: PdfQuestion, label: string): string {
       .map((o) => `<div style="margin-left:12px"><b>${esc(o.key)})</b> ${stripAnswerMarks(o.html)}</div>`)
       .join('')
   }
+  if (withSolution) body += solutionBlock(q)
   return `<div data-pdf-block style="margin-bottom:12px;break-inside:avoid">${body}</div>`
 }
 
-function buildExamHtml(title: string, questions: PdfQuestion[], subtitle?: string): string {
+function buildExamHtml(title: string, questions: PdfQuestion[], subtitle?: string, withSolution = false): string {
   const head =
     `<div data-pdf-block style="text-align:center;margin-bottom:14px">` +
     `<div style="font-size:19px;font-weight:700">${esc(title)}</div>` +
@@ -70,7 +112,7 @@ function buildExamHtml(title: string, questions: PdfQuestion[], subtitle?: strin
     .map(
       (g) =>
         `<div data-pdf-block style="font-weight:700;margin:10px 0 6px">${esc(PART_TITLES[g.part])}</div>` +
-        g.items.map(({ q, no }) => questionBlock(q, `Câu ${no}`)).join(''),
+        g.items.map(({ q, no }) => questionBlock(q, `Câu ${no}`, withSolution)).join(''),
     )
     .join('')
   return head + parts + `<div data-pdf-block style="text-align:center;margin-top:16px">— HẾT —</div>`
@@ -82,18 +124,27 @@ async function typeset(el: HTMLElement) {
   if (window.MathJax?.typesetPromise) await window.MathJax.typesetPromise([el])
 }
 
-/** Dựng PDF đề thi (không đáp án) từ danh sách câu hỏi. */
+/**
+ * Dựng PDF từ danh sách câu hỏi.
+ *  - mặc định: chỉ đề bài (KHÔNG đáp án, lời giải) -> File đề thi;
+ *  - withSolution: true -> kèm đáp án + lời giải sau mỗi câu -> File lời giải chi tiết.
+ */
 export async function generateExamPdf(
   title: string,
   questions: PdfQuestion[],
-  opts: { subtitle?: string; onProgress?: (msg: string) => void } = {},
+  opts: { subtitle?: string; withSolution?: boolean; onProgress?: (msg: string) => void } = {},
 ): Promise<Blob> {
   const src = document.createElement('div')
   src.setAttribute('data-pdf-source', '')
   src.style.cssText =
     `position:absolute;left:-10000px;top:0;width:${PAGE_W - PAD * 2}px;background:#fff;color:#111;` +
     `font-family:"Times New Roman",Times,serif;font-size:16px;line-height:1.6;`
-  src.innerHTML = buildExamHtml(title, questions, opts.subtitle)
+  src.innerHTML = buildExamHtml(
+    opts.withSolution ? `${title} — LỜI GIẢI CHI TIẾT` : title,
+    questions,
+    opts.subtitle,
+    !!opts.withSolution,
+  )
   document.body.appendChild(src)
   let pageDiv: HTMLDivElement | null = null
   try {
@@ -181,44 +232,69 @@ export async function generateExamPdf(
   }
 }
 
+const COLS: Record<ExamFileKind, { url: string; path: string; gen: string }> = {
+  source: { url: 'source_pdf_url', path: 'source_pdf_path', gen: 'source_pdf_generated' },
+  solution: { url: 'solution_pdf_url', path: 'solution_pdf_path', gen: 'solution_pdf_generated' },
+}
+
 /**
- * Tải PDF lên Storage và ghi vào bảng exams. Đường dẫn: <teacher_id>/<exam_id>/<mã ngẫu nhiên>.pdf
- * (mã ngẫu nhiên -> không đoán được link khi chưa được cấp). Xoá file cũ nếu có.
+ * Tải file đề / file lời giải (PDF hoặc Word) lên Storage và ghi link vào bảng exams.
+ * Đường dẫn: <teacher_id>/<exam_id>/<source|solution>-<mã ngẫu nhiên>.<pdf|docx> — không đoán được.
+ * Xoá file cũ cùng loại nếu có.
  */
-export async function uploadExamPdf(
+export async function uploadExamFile(
   examId: string,
   teacherId: string,
+  kind: ExamFileKind,
   file: Blob,
-  generated: boolean,
-  oldPath?: string | null,
+  opts: { generated?: boolean; fileName?: string; oldPath?: string | null } = {},
 ): Promise<{ url: string; path: string }> {
-  if (file.size > 50 * 1024 * 1024) throw new Error('File PDF quá 50 MB.')
-  const path = `${teacherId}/${examId}/${uuid()}.pdf`
+  if (file.size > 50 * 1024 * 1024) throw new Error('File quá 50 MB.')
+  const ext = opts.fileName ? fileExt(opts.fileName) : 'pdf'
+  if (!MIME_BY_EXT[ext]) throw new Error('Chỉ nhận file PDF (.pdf) hoặc Word (.docx, .doc).')
+  const path = `${teacherId}/${examId}/${kind}-${uuid()}.${ext}`
   const { error: upErr } = await supabase.storage
     .from(EXAM_PDF_BUCKET)
-    .upload(path, file, { contentType: 'application/pdf', upsert: false })
-  if (upErr) throw new Error('Không tải được file PDF lên: ' + upErr.message)
+    .upload(path, file, { contentType: MIME_BY_EXT[ext], upsert: false })
+  if (upErr) {
+    const hint = /bucket/i.test(upErr.message)
+      ? ' — chưa có bucket "exam-files": chạy supabase/schema_exam_files.sql'
+      : /mime|type/i.test(upErr.message)
+        ? ' — bucket chưa cho phép file Word: chạy lại supabase/schema_exam_files.sql'
+        : ''
+    throw new Error('Không tải được file lên: ' + upErr.message + hint)
+  }
   const { data } = supabase.storage.from(EXAM_PDF_BUCKET).getPublicUrl(path)
   const url = data.publicUrl
+  const c = COLS[kind]
   const { error: dbErr } = await supabase
     .from('exams')
-    .update({ source_pdf_url: url, source_pdf_path: path, source_pdf_generated: generated })
+    .update({ [c.url]: url, [c.path]: path, [c.gen]: !!opts.generated })
     .eq('id', examId)
-  if (dbErr) throw new Error('Không lưu được link PDF: ' + dbErr.message)
-  if (oldPath && oldPath !== path) await supabase.storage.from(EXAM_PDF_BUCKET).remove([oldPath])
+  if (dbErr) {
+    await supabase.storage.from(EXAM_PDF_BUCKET).remove([path])
+    throw new Error('Không lưu được link file: ' + dbErr.message + ' (đã chạy supabase/schema_exam_files.sql chưa?)')
+  }
+  if (opts.oldPath && opts.oldPath !== path) await supabase.storage.from(EXAM_PDF_BUCKET).remove([opts.oldPath])
   return { url, path }
 }
 
-export async function removeExamPdf(examId: string, path?: string | null) {
+export async function removeExamFile(examId: string, kind: ExamFileKind, path?: string | null) {
   if (path) await supabase.storage.from(EXAM_PDF_BUCKET).remove([path])
+  const c = COLS[kind]
   const { error } = await supabase
     .from('exams')
-    .update({ source_pdf_url: null, source_pdf_path: null, source_pdf_generated: false })
+    .update({ [c.url]: null, [c.path]: null, [c.gen]: false })
     .eq('id', examId)
   if (error) throw new Error(error.message)
 }
 
-/** Học sinh: tải PDF về máy (tên file theo tên đề). */
+/** Giữ tương thích bản trước: tải File đề thi dạng PDF. */
+export function uploadExamPdf(examId: string, teacherId: string, file: Blob, generated: boolean, oldPath?: string | null) {
+  return uploadExamFile(examId, teacherId, 'source', file, { generated, oldPath })
+}
+
+/** Học sinh: tải file về máy (tên file theo tên đề, giữ đuôi .pdf/.docx của file gốc). */
 export async function downloadPdfFromUrl(url: string, fileName: string) {
   try {
     const res = await fetch(url)
@@ -226,7 +302,7 @@ export async function downloadPdfFromUrl(url: string, fileName: string) {
     const blob = await res.blob()
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
-    a.download = `${fileName.replace(/[\\/:*?"<>|]/g, '').trim() || 'de-thi'}.pdf`
+    a.download = `${fileName.replace(/[\\/:*?"<>|]/g, '').trim() || 'de-thi'}.${fileExt(url)}`
     document.body.appendChild(a)
     a.click()
     a.remove()

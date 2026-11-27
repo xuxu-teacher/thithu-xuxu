@@ -2,7 +2,7 @@ import { ReactNode, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
-import { downloadPdfFromUrl } from '../utils/examPdf'
+import ExamFileButtons from '../components/ExamFileButtons'
 
 interface Row {
   exam_id: string
@@ -35,8 +35,9 @@ export default function StudentDashboard() {
   const [rows, setRows] = useState<Row[]>([])
   const [progress, setProgress] = useState<ProgressRow[]>([])
   const [tuitionPaid, setTuitionPaid] = useState<boolean | null>(null)
-  const [pdfByExam, setPdfByExam] = useState<Record<string, string>>({}) // chỉ đề ĐÃ nộp (máy chủ lọc)
-  const [pdfBusy, setPdfBusy] = useState<string | null>(null)
+  // File đính kèm của các đề ĐÃ nộp (máy chủ lọc; đề cũ chưa có file vẫn có mặt với URL = null)
+  const [filesByExam, setFilesByExam] = useState<Record<string, { source: string | null; solution: string | null }>>({})
+  const [filesErr, setFilesErr] = useState<string | null>(null)
   const [publicInfo, setPublicInfo] = useState<{ tuition_fee: string | null; schedule_info: string | null; study_duration: string | null } | null>(null)
 
   useEffect(() => {
@@ -47,10 +48,15 @@ export default function StudentDashboard() {
       })
       setRows((data as Row[]) || [])
 
-      const { data: pdfs } = await supabase.rpc('list_submitted_exam_pdfs', { p_student_id: student!.id })
-      const map: Record<string, string> = {}
-      for (const p of (pdfs as { exam_id: string; pdf_url: string }[]) || []) map[p.exam_id] = p.pdf_url
-      setPdfByExam(map)
+      const { data: fl, error: flErr } = await supabase.rpc('list_submitted_exam_files', { p_student_id: student!.id })
+      if (flErr) {
+        console.error('list_submitted_exam_files', flErr)
+        setFilesErr('Chưa lấy được file đính kèm (' + flErr.message + ').')
+      }
+      const map: Record<string, { source: string | null; solution: string | null }> = {}
+      for (const f of (fl as { exam_id: string; source_url: string | null; solution_url: string | null }[]) || [])
+        map[f.exam_id] = { source: f.source_url, solution: f.solution_url }
+      setFilesByExam(map)
 
       const { data: prog } = await supabase.rpc('get_student_progress', { p_student_id: student!.id })
       setProgress((prog as ProgressRow[]) || [])
@@ -163,25 +169,19 @@ export default function StudentDashboard() {
           const isOpenNow = now >= open && now <= close
           let action: ReactNode = null
 
-          if (r.attempt_status === 'submitted') {
-            const pdfUrl = pdfByExam[r.exam_id]
+          // Đã thi = trạng thái bài 'submitted' HOẶC máy chủ xác nhận đã nộp (có trong list_submitted_exam_files)
+          if (r.attempt_status === 'submitted' || filesByExam[r.exam_id]) {
+            const f = filesByExam[r.exam_id] || { source: null, solution: null }
             action = (
-              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <Link to={`/student/exams/${r.exam_id}/result`}>Xem lại bài & lời giải →</Link>
-                {pdfUrl && (
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={pdfBusy === r.exam_id}
-                    onClick={async () => {
-                      setPdfBusy(r.exam_id)
-                      await downloadPdfFromUrl(pdfUrl, `Dot ${r.wave_number} - ${r.title}`)
-                      setPdfBusy(null)
-                    }}
-                  >
-                    {pdfBusy === r.exam_id ? '⏳ Đang tải...' : '📄 Tải đề thi PDF (để làm lại)'}
-                  </button>
-                )}
+                <ExamFileButtons
+                  compact
+                  title={`Dot ${r.wave_number} - ${r.title}`}
+                  sourceUrl={f.source}
+                  solutionUrl={f.solution}
+                  error={filesErr}
+                />
               </div>
             )
           } else if (!r.eligible) {

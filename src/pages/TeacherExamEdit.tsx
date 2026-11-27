@@ -9,8 +9,8 @@ import MathRenderer from '../components/MathRenderer'
 import { exportExamToWord, downloadBlob } from '../utils/exportExamToWord'
 import ExamPointsSummary from '../components/ExamPointsSummary'
 import { DEFAULT_POINTS, hasEssay } from '../utils/examParts'
-import ExamPdfPanel, { ExamPdfState } from '../components/ExamPdfPanel'
-import { generateExamPdf, uploadExamPdf } from '../utils/examPdf'
+import ExamPdfPanel, { EMPTY_FILE, ExamFilesState } from '../components/ExamPdfPanel'
+import { ExamFileKind, generateExamPdf, uploadExamFile } from '../utils/examPdf'
 
 interface DraftQuestion extends DraftQuestionData {
   dbId: string | null // id thật trong bảng questions nếu là câu đã có sẵn — null nếu là câu mới thêm khi sửa
@@ -60,7 +60,7 @@ export default function TeacherExamEdit() {
   const [scrollToKey, setScrollToKey] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
   const [graceMinutes, setGraceMinutes] = useState(10)
-  const [pdf, setPdf] = useState<ExamPdfState>({ url: null, path: null, generated: false })
+  const [files, setFiles] = useState<ExamFilesState>({ source: EMPTY_FILE, solution: EMPTY_FILE })
   const [saveStep, setSaveStep] = useState<string | null>(null)
   const examHasEssay = hasEssay(questions)
 
@@ -113,10 +113,17 @@ export default function TeacherExamEdit() {
         setScoringMethod((e as Exam).scoring_method)
         setRequiresPrev((e as Exam).requires_previous_wave)
         setGraceMinutes((e as Exam).essay_grace_minutes ?? 10)
-        setPdf({
-          url: (e as Exam).source_pdf_url ?? null,
-          path: (e as Exam).source_pdf_path ?? null,
-          generated: !!(e as Exam).source_pdf_generated,
+        setFiles({
+          source: {
+            url: (e as Exam).source_pdf_url ?? null,
+            path: (e as Exam).source_pdf_path ?? null,
+            generated: !!(e as Exam).source_pdf_generated,
+          },
+          solution: {
+            url: (e as Exam).solution_pdf_url ?? null,
+            path: (e as Exam).solution_pdf_path ?? null,
+            generated: !!(e as Exam).solution_pdf_generated,
+          },
         })
       }
       setQuestions(((qs as Question[]) || []).map(questionToDraft))
@@ -277,14 +284,25 @@ export default function TeacherExamEdit() {
       if (rgErr) warns.push('Chưa chấm lại được bài đã nộp: ' + rgErr.message + ' (đã chạy schema_fix_scoring_pdf.sql chưa?)')
       else if (Number(regraded) > 0) warns.push(`Đã chấm lại ${regraded} bài đã nộp theo đáp án mới.`)
 
-      // PDF đề: chưa có -> tự tạo; là PDF tự tạo -> tạo lại cho khớp nội dung vừa sửa; PDF gốc GV tải lên -> giữ nguyên.
-      if (!pdf.url || pdf.generated) {
+      // File đính kèm:
+      //  - File đề: chưa có -> tự tạo PDF từ câu hỏi; đang là PDF tự tạo -> tạo lại cho khớp nội dung vừa sửa.
+      //  - File lời giải: đang là PDF tự tạo -> tạo lại; chưa có và đề có lời giải -> tự tạo.
+      //  - File cô tự tải lên (PDF/Word) -> giữ nguyên.
+      const hasExplanations = questions.some((q) => (q.explanation_html || '').trim() !== '')
+      const plan: { kind: ExamFileKind; label: string }[] = []
+      if (!files.source.url || files.source.generated) plan.push({ kind: 'source', label: 'đề thi' })
+      if (files.solution.generated || (!files.solution.url && hasExplanations))
+        plan.push({ kind: 'solution', label: 'lời giải chi tiết' })
+      for (const it of plan) {
         try {
-          setSaveStep('Đang tạo file PDF đề thi...')
-          const blob = await generateExamPdf(title || 'Đề thi', questions, { onProgress: setSaveStep })
-          await uploadExamPdf(examId!, exam!.teacher_id, blob, true, pdf.path)
+          setSaveStep(`Đang tạo file PDF ${it.label}...`)
+          const blob = await generateExamPdf(title || 'Đề thi', questions, {
+            withSolution: it.kind === 'solution',
+            onProgress: setSaveStep,
+          })
+          await uploadExamFile(examId!, exam!.teacher_id, it.kind, blob, { generated: true, oldPath: files[it.kind].path })
         } catch (pe: any) {
-          warns.push('Chưa tạo được file PDF đề: ' + (pe.message || pe) + ' — có thể tạo lại ở mục "File PDF đề thi".')
+          warns.push(`Chưa tạo được file PDF ${it.label}: ` + (pe.message || pe) + ' — tạo lại ở mục "Tài liệu đính kèm".')
         }
       }
       if (warns.length) alert(warns.join('\n'))
@@ -456,8 +474,8 @@ export default function TeacherExamEdit() {
             teacherId={exam.teacher_id}
             title={title}
             questions={questions}
-            pdf={pdf}
-            onChange={setPdf}
+            files={files}
+            onChange={setFiles}
           />
 
           <div className="card">
