@@ -24,6 +24,7 @@ import {
   matchStudent,
   missingKeyCells,
   nameSimilarity,
+  normMaDe,
   normMaPhach,
   normSoPhach,
   pdfFileToJpegs,
@@ -357,7 +358,7 @@ function KeySection(props: {
     const bad = invalidShortKeys(draft.answers)
     const errs: string[] = []
     if (!maDe) errs.push('Chưa nhập mã đề.')
-    if (keys.some((k) => k.ma_de === maDe && k.id !== draft.id)) errs.push(`Mã đề ${maDe} đã có đáp án.`)
+    if (keys.some((k) => normMaDe(k.ma_de) === normMaDe(maDe) && k.id !== draft.id)) errs.push(`Mã đề ${maDe} đã có đáp án.`)
     if (miss.length) errs.push(`Còn trống: ${miss.join(', ')}.`)
     if (bad.length) errs.push(`Đáp án Phần 3 không phải số: ${bad.join(', ')}.`)
     if (Object.keys(draft.flags).length) errs.push('Còn ô tô vàng chưa rà — kiểm tra rồi bấm "Đã rà xong các ô vàng".')
@@ -680,8 +681,9 @@ function GradeSection(props: {
         }
         // Khớp mã đề
         let maDe = ''
-        const readMa = r.maDe.replace(/\s+/g, '')
-        const exact = ks.find((k) => k.ma_de.replace(/\s+/g, '') === readMa)
+        // So mã đề sau chuẩn hoá ("0101" = "101") — tránh lấy nhầm đáp án của mã đề khác
+        const readMa = normMaDe(r.maDe)
+        const exact = ks.find((k) => normMaDe(k.ma_de) === readMa)
         if (exact) maDe = exact.ma_de
         else if (ks.length === 1) {
           maDe = ks[0].ma_de

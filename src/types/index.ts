@@ -52,6 +52,9 @@ export interface Exam {
   scoring_method: ScoringMethod
   requires_previous_wave: boolean
   essay_grace_minutes?: number // phút cộng thêm để tải ảnh Phần IV sau khi hết giờ
+  source_pdf_url?: string | null // link PDF đề (HS chỉ nhận qua RPC get_exam_pdf_url sau khi nộp)
+  source_pdf_path?: string | null // đường dẫn trong bucket exam-files
+  source_pdf_generated?: boolean // true = web tự tạo từ câu hỏi; false = file PDF gốc GV tải lên
 }
 
 export interface ClassRoom {

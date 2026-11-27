@@ -3,7 +3,8 @@ import { useParams } from 'react-router-dom'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import { EssayAnswerView, Question, ScoringMethod, StudentAnswer, MCQOption, TrueFalseOption } from '../types'
-import { scoreQuestion } from '../utils/scoring'
+import { normalizeMcqKey, scoreQuestion } from '../utils/scoring'
+import { downloadPdfFromUrl } from '../utils/examPdf'
 import MathRenderer from '../components/MathRenderer'
 import SimilarPracticeWidget from '../components/SimilarPracticeWidget'
 import EssayFeedbackView, { EssayImages } from '../components/EssayFeedbackView'
@@ -30,6 +31,9 @@ export default function StudentResult() {
   const [essays, setEssays] = useState<EssayAnswerView[]>([])
   const [gradingNote, setGradingNote] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const [pdfUrl, setPdfUrl] = useState<string | null>(null)
+  const [examTitle, setExamTitle] = useState('')
+  const [pdfBusy, setPdfBusy] = useState(false)
   const gradingStarted = useRef(false)
   const polls = useRef(0)
 
@@ -68,6 +72,10 @@ export default function StudentResult() {
         supabase.rpc('get_exam_questions', { p_exam_id: examId, p_student_id: student!.id }),
       ])
       await loadAttempt()
+      // Link PDF đề: máy chủ chỉ trả khi học sinh ĐÃ nộp bài (get_exam_pdf_url), chưa nộp -> null.
+      const { data: url } = await supabase.rpc('get_exam_pdf_url', { p_exam_id: examId, p_student_id: student!.id })
+      setPdfUrl((url as string | null) || null)
+      setExamTitle(((examInfo as { title?: string } | null)?.title) || 'de-thi')
       const qList = (qs as Question[]) || []
       setScoringMethod(((examInfo as { scoring_method?: ScoringMethod } | null)?.scoring_method) || 'ministry_partial')
       setQuestions(qList)
@@ -115,6 +123,8 @@ export default function StudentResult() {
   function renderObjective(q: Question, label: string) {
     const ans = answers[q.id]
     const got = scoreQuestion(q, ans, scoringMethod)
+    const keyMcq = normalizeMcqKey(q.correct_answer)
+    const ansMcq = normalizeMcqKey(ans)
     const isFullMark = got >= q.points - 1e-9
     const isZero = got <= 1e-9
     // Câu Đúng/Sai chấm điểm từng phần — không nên tô đỏ tuyệt đối khi
@@ -138,12 +148,12 @@ export default function StudentResult() {
                 key={opt.key}
                 className="tf-row"
                 style={{
-                  background: opt.key === q.correct_answer ? '#dcfce7' : opt.key === ans ? '#fee2e2' : undefined,
+                  background: opt.key === keyMcq ? '#dcfce7' : opt.key === ansMcq ? '#fee2e2' : undefined,
                 }}
               >
                 <b>{opt.key}.</b> <MathRenderer html={opt.html} />
-                {opt.key === ans && <span className="badge">Bạn chọn</span>}
-                {opt.key === q.correct_answer && <span className="badge correct">Đáp án đúng</span>}
+                {opt.key === ansMcq && <span className="badge">Bạn chọn</span>}
+                {opt.key === keyMcq && <span className="badge correct">Đáp án đúng</span>}
               </div>
             ))}
           </div>
@@ -244,9 +254,24 @@ export default function StudentResult() {
           </>
         )}
         {gradingNote && <div className="explanation">{gradingNote}</div>}
-        <button className="btn secondary no-print" onClick={() => window.print()}>
-          🖨️ In / Tải đề này để luyện lại
-        </button>
+        <div className="no-print" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+          {attempt?.status === 'submitted' && pdfUrl && (
+            <button
+              className="btn"
+              disabled={pdfBusy}
+              onClick={async () => {
+                setPdfBusy(true)
+                await downloadPdfFromUrl(pdfUrl, examTitle)
+                setPdfBusy(false)
+              }}
+            >
+              {pdfBusy ? '⏳ Đang tải...' : '📄 Tải đề thi PDF (để làm lại)'}
+            </button>
+          )}
+          <button className="btn secondary" onClick={() => window.print()}>
+            🖨️ In trang kết quả
+          </button>
+        </div>
       </div>
 
       {essayExam

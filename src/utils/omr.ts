@@ -8,7 +8,7 @@
  * chữ Đ bị đọc thành D/Ð, chữ S bị đọc thành số 5).
  */
 import { supabase } from '../lib/supabaseClient'
-import { shortAnswerEqual } from './scoring'
+import { isShortNumeric, mcqEqual, roundScore, shortAnswerEqual, shortAnswerValue, tfScore } from './scoring'
 import { Gray, OmrError, SheetTemplate, applyH, readBubbles, rgbaToGray, warpRegion, BubbleRead } from './bubbleOmr'
 import { classLayout, schoolTemplate } from './sheetTemplates'
 
@@ -131,9 +131,9 @@ export function normalizeTF(raw: unknown): { value: boolean | null; warn: string
 export function normalizeShort(raw: unknown): { value: string | null; warn: string } {
   const s0 = String(raw ?? '').trim()
   if (!s0) return { value: null, warn: '' }
-  const s = s0.replace(/[−–—]/g, '-').replace(/\s+/g, '')
-  // Kí tự hợp lệ của phiếu trả lời ngắn: chữ số, dấu trừ, dấu phẩy/chấm
-  if (/^-?\d+([.,]\d+)?$/.test(s)) return { value: s, warn: '' }
+  const s = s0.replace(/[\u2212\u2012\u2013\u2014\u2010\u2011]/g, '-').replace(/\s+/g, '')
+  // Kí tự hợp lệ của phiếu trả lời ngắn: chữ số, dấu trừ, dấu phẩy/chấm (",5" "-,5" "2," vẫn là số)
+  if (isShortNumeric(s)) return { value: s, warn: '' }
   const v = shortValue(s)
   if (v !== null && s.includes('/'))
     return { value: s, warn: `Học sinh ghi phân số ${s} = ${fmtNum(v)} — máy chấm theo giá trị` }
@@ -142,14 +142,7 @@ export function normalizeShort(raw: unknown): { value: string | null; warn: stri
 
 /** Giá trị số của đáp số: "3,25", "-1.5", "13/4", "-7/2" -> number; không phải số -> null */
 export function shortValue(raw: string): number | null {
-  const s = (raw || '').replace(/[−–—]/g, '-').replace(/\s+/g, '').replace(/,/g, '.')
-  if (/^[+-]?(\d+\.?\d*|\.\d+)$/.test(s)) return Number(s)
-  const m = s.match(/^([+-]?(?:\d+\.?\d*|\.\d+))\/([+-]?(?:\d+\.?\d*|\.\d+))$/)
-  if (m) {
-    const den = Number(m[2])
-    if (den !== 0) return Number(m[1]) / den
-  }
-  return null
+  return shortAnswerValue(raw)
 }
 
 function fmtNum(v: number): string {
@@ -157,15 +150,19 @@ function fmtNum(v: number): string {
 }
 
 /**
- * So đáp số Phần III phiếu giấy: giống cách chấm thi online (shortAnswerEqual),
- * thêm: phân số bằng giá trị đáp án cũng tính đúng (13/4 = 3,25).
+ * So đáp số Phần III phiếu giấy — DÙNG CHUNG hàm shortAnswerEqual với thi trực tuyến
+ * (đã gồm: dấu phẩy = dấu chấm, bỏ số 0 vô nghĩa, dấu trừ Unicode, phân số theo giá trị).
  */
 export function paperShortEqual(ans: string, key: string): boolean {
-  if (!ans || !key) return false
-  if (shortAnswerEqual(ans, key)) return true
-  const a = shortValue(ans),
-    k = shortValue(key)
-  return a !== null && k !== null && Math.abs(a - k) < 1e-9
+  return shortAnswerEqual(ans, key)
+}
+
+/** Mã đề "0101", " 101 ", "Mã 101" -> "101" (so khớp mã đề không phụ thuộc số 0 đứng đầu / chữ thừa) */
+export function normMaDe(s?: string | null): string {
+  const t = (s || '').replace(/\s+/g, '').toUpperCase()
+  const digits = t.replace(/\D+/g, '')
+  if (digits && /^\D*\d+\D*$/.test(t)) return String(Number(digits))
+  return t
 }
 
 // ---------------- CHUYỂN KẾT QUẢ AI -> DỮ LIỆU CHUẨN ----------------
@@ -288,7 +285,7 @@ export function missingKeyCells(key: PaperAnswers, cfg: PaperConfig): CellId[] {
 /** Đáp án Phần 3 phải là số thì mới so khớp được theo giá trị */
 export function invalidShortKeys(key: PaperAnswers): CellId[] {
   return key.p3
-    .map((v, i) => (v && !/^-?\d+([.,]\d+)?$/.test(v.replace(/\s+/g, '').replace(/[−–]/g, '-')) ? `3.${i + 1}` : ''))
+    .map((v, i) => (v && !isShortNumeric(v) ? `3.${i + 1}` : ''))
     .filter(Boolean)
 }
 
@@ -307,15 +304,13 @@ export function fitAnswers(a: Partial<PaperAnswers> | null | undefined, cfg: Pap
 
 // ---------------- CHẤM ĐIỂM ----------------
 
-const MINISTRY_RATIO = [0, 0.1, 0.25, 0.5, 1]
-
-const r2 = (x: number) => Math.round(x * 100) / 100
+// Dùng CHUNG quy tắc với thi trực tuyến (src/utils/scoring.ts): mcqEqual, tfScore, shortAnswerEqual, roundScore.
 
 export function scorePaper(ans: PaperAnswers, key: PaperAnswers, cfg: PaperConfig): PartScores {
   const correct: Record<CellId, boolean> = {}
   let s1 = 0
   for (let i = 0; i < cfg.n1; i++) {
-    const ok = !!ans.p1[i] && ans.p1[i] === key.p1[i]
+    const ok = mcqEqual(ans.p1[i], key.p1[i])
     correct[`1.${i + 1}`] = ok
     if (ok) s1 += cfg.p1
   }
@@ -325,11 +320,11 @@ export function scorePaper(ans: PaperAnswers, key: PaperAnswers, cfg: PaperConfi
     let k = 0
     for (let j = 0; j < 4; j++) {
       const a = ans.p2[i]?.[j]
-      const ok = typeof a === 'boolean' && a === key.p2[i]?.[j]
+      const ok = typeof a === 'boolean' && typeof key.p2[i]?.[j] === 'boolean' && a === key.p2[i][j]
       correct[`2.${i + 1}${TF_KEYS[j]}`] = ok
       if (ok) k++
     }
-    s2 += cfg.tfMethod === 'ministry_partial' ? cfg.p2 * MINISTRY_RATIO[k] : (cfg.p2 * k) / 4
+    s2 += tfScore(k, 4, cfg.p2, cfg.tfMethod)
   }
 
   let s3 = 0
@@ -340,7 +335,14 @@ export function scorePaper(ans: PaperAnswers, key: PaperAnswers, cfg: PaperConfi
   }
 
   const max = cfg.n1 * cfg.p1 + cfg.n2 * cfg.p2 + cfg.n3 * cfg.p3
-  return { p1: r2(s1), p2: r2(s2), p3: r2(s3), total: r2(s1 + s2 + s3), max: r2(max), correct }
+  return {
+    p1: roundScore(s1),
+    p2: roundScore(s2),
+    p3: roundScore(s3),
+    total: roundScore(s1 + s2 + s3),
+    max: roundScore(max),
+    correct,
+  }
 }
 
 // ---------------- KHỚP TÊN HỌC SINH ----------------

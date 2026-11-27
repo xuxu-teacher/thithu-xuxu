@@ -9,6 +9,8 @@ import MathRenderer from '../components/MathRenderer'
 import { exportExamToWord, downloadBlob } from '../utils/exportExamToWord'
 import ExamPointsSummary from '../components/ExamPointsSummary'
 import { DEFAULT_POINTS, hasEssay } from '../utils/examParts'
+import ExamPdfPanel, { ExamPdfState } from '../components/ExamPdfPanel'
+import { generateExamPdf, uploadExamPdf } from '../utils/examPdf'
 
 interface DraftQuestion extends DraftQuestionData {
   dbId: string | null // id thật trong bảng questions nếu là câu đã có sẵn — null nếu là câu mới thêm khi sửa
@@ -58,6 +60,8 @@ export default function TeacherExamEdit() {
   const [scrollToKey, setScrollToKey] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
   const [graceMinutes, setGraceMinutes] = useState(10)
+  const [pdf, setPdf] = useState<ExamPdfState>({ url: null, path: null, generated: false })
+  const [saveStep, setSaveStep] = useState<string | null>(null)
   const examHasEssay = hasEssay(questions)
 
   useEffect(() => {
@@ -109,6 +113,11 @@ export default function TeacherExamEdit() {
         setScoringMethod((e as Exam).scoring_method)
         setRequiresPrev((e as Exam).requires_previous_wave)
         setGraceMinutes((e as Exam).essay_grace_minutes ?? 10)
+        setPdf({
+          url: (e as Exam).source_pdf_url ?? null,
+          path: (e as Exam).source_pdf_path ?? null,
+          generated: !!(e as Exam).source_pdf_generated,
+        })
       }
       setQuestions(((qs as Question[]) || []).map(questionToDraft))
       setLoading(false)
@@ -261,11 +270,31 @@ export default function TeacherExamEdit() {
         if (insErr) throw insErr
       }
 
+      const warns: string[] = []
+      // Chấm lại bài ĐÃ nộp theo đáp án/điểm/cách chấm mới (trước đây điểm cũ giữ nguyên -> lệch với lời giải hiển thị).
+      setSaveStep('Đang chấm lại các bài đã nộp...')
+      const { data: regraded, error: rgErr } = await supabase.rpc('regrade_exam', { p_exam_id: examId })
+      if (rgErr) warns.push('Chưa chấm lại được bài đã nộp: ' + rgErr.message + ' (đã chạy schema_fix_scoring_pdf.sql chưa?)')
+      else if (Number(regraded) > 0) warns.push(`Đã chấm lại ${regraded} bài đã nộp theo đáp án mới.`)
+
+      // PDF đề: chưa có -> tự tạo; là PDF tự tạo -> tạo lại cho khớp nội dung vừa sửa; PDF gốc GV tải lên -> giữ nguyên.
+      if (!pdf.url || pdf.generated) {
+        try {
+          setSaveStep('Đang tạo file PDF đề thi...')
+          const blob = await generateExamPdf(title || 'Đề thi', questions, { onProgress: setSaveStep })
+          await uploadExamPdf(examId!, exam!.teacher_id, blob, true, pdf.path)
+        } catch (pe: any) {
+          warns.push('Chưa tạo được file PDF đề: ' + (pe.message || pe) + ' — có thể tạo lại ở mục "File PDF đề thi".')
+        }
+      }
+      if (warns.length) alert(warns.join('\n'))
+
       navigate(`/teacher/exams/${examId}/results`)
     } catch (err: any) {
       setError(err.message || 'Có lỗi xảy ra khi lưu đề thi.')
     } finally {
       setSaving(false)
+      setSaveStep(null)
     }
   }
 
@@ -296,8 +325,8 @@ export default function TeacherExamEdit() {
       <div className="card" style={{ background: 'var(--warn-light)', borderColor: '#fde68a' }}>
         <p style={{ margin: 0, fontSize: 13 }}>
           ⚠️ Đề thi này đang (hoặc đã) mở cho học sinh. Sửa nội dung câu hỏi/đáp án ở đây sẽ ảnh hưởng ngay cho học
-          sinh CHƯA làm bài. Với học sinh ĐÃ nộp bài trước đó, điểm số đã chấm sẽ KHÔNG tự động tính lại — chỉ có
-          nội dung hiển thị khi họ xem lại bài là được cập nhật theo bản mới.
+          sinh CHƯA làm bài. Với học sinh ĐÃ nộp bài, khi bấm "Lưu thay đổi" hệ thống <b>tự chấm lại</b> Phần I–III theo
+          đáp án/điểm mới (điểm Phần IV giữ nguyên).
         </p>
       </div>
 
@@ -421,6 +450,15 @@ export default function TeacherExamEdit() {
           </div>
 
           <ExamPointsSummary questions={questions} fourPart={examHasEssay} />
+
+          <ExamPdfPanel
+            examId={examId!}
+            teacherId={exam.teacher_id}
+            title={title}
+            questions={questions}
+            pdf={pdf}
+            onChange={setPdf}
+          />
 
           <div className="card">
             <h2>Câu hỏi ({questions.length})</h2>
@@ -574,7 +612,7 @@ export default function TeacherExamEdit() {
 
           {error && <p style={{ color: 'var(--danger)' }}>{error}</p>}
           <button className="btn" type="submit" disabled={saving}>
-            {saving ? 'Đang lưu...' : 'Lưu thay đổi'}
+            {saving ? saveStep || 'Đang lưu...' : 'Lưu thay đổi'}
           </button>
         </form>
       )}

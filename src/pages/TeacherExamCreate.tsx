@@ -9,6 +9,7 @@ import { MCQOption, QuestionPart, ScoringMethod, TrueFalseOption } from '../type
 import MathRenderer from '../components/MathRenderer'
 import ExamPointsSummary from '../components/ExamPointsSummary'
 import { DEFAULT_POINTS, hasEssay, pointsByPart } from '../utils/examParts'
+import { generateExamPdf, uploadExamPdf } from '../utils/examPdf'
 
 type ExamFormat = 'three_part' | 'four_part'
 
@@ -47,6 +48,10 @@ export default function TeacherExamCreate() {
     searchParams.get('format') === 'four_part' ? 'four_part' : 'three_part',
   )
   const [graceMinutes, setGraceMinutes] = useState(10)
+  // File PDF đề gốc (nếu cô có) — học sinh tải sau khi nộp bài. Không có -> tự tạo PDF từ câu hỏi.
+  const [pdfFile, setPdfFile] = useState<File | null>(null)
+  const [autoPdf, setAutoPdf] = useState(true)
+  const [saveStep, setSaveStep] = useState<string | null>(null)
   const fourPart = format === 'four_part'
 
   // Lớp khối 10, 11 -> mặc định đề 4 phần (nếu không chỉ định qua link)
@@ -84,6 +89,16 @@ export default function TeacherExamCreate() {
   async function handleUploadWord(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     if (!file) return
+    // File đề gốc là PDF: không tách câu được từ PDF -> giữ làm file đề cho học sinh tải sau khi thi.
+    if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+      setPdfFile(file)
+      setParseNotice(
+        `Đã nhận file PDF "${file.name}" làm file đề cho học sinh tải sau khi thi (tự tải lên khi lưu đề). ` +
+          'Câu hỏi và đáp án để chấm điểm vẫn cần tải từ file Word (.docx) hoặc soạn thủ công bên dưới.',
+      )
+      e.target.value = ''
+      return
+    }
     setParsing(true)
     setParseNotice(null)
     try {
@@ -229,11 +244,29 @@ export default function TeacherExamCreate() {
       const { error: qErr } = await supabase.from('questions').insert(rows)
       if (qErr) throw qErr
 
+      // File PDF đề: ưu tiên file PDF gốc; không có thì tự tạo từ câu hỏi (không đáp án/lời giải).
+      // Lỗi ở bước này KHÔNG làm hỏng đề đã lưu — cô tạo lại được ở trang Sửa đề.
+      if (pdfFile || autoPdf) {
+        try {
+          if (pdfFile) {
+            setSaveStep('Đang tải file PDF đề lên...')
+            await uploadExamPdf(exam.id, teacher!.id, pdfFile, false)
+          } else {
+            setSaveStep('Đang tạo file PDF đề thi...')
+            const blob = await generateExamPdf(title || 'Đề thi', questions, { onProgress: setSaveStep })
+            await uploadExamPdf(exam.id, teacher!.id, blob, true)
+          }
+        } catch (pe: any) {
+          alert('Đề đã lưu, nhưng chưa có file PDF: ' + (pe.message || pe) + '\nVào "Sửa đề" → mục "File PDF đề thi" để tạo lại.')
+        }
+      }
+
       navigate(`/teacher/classes/${classId}`)
     } catch (err: any) {
       setError(err.message || 'Có lỗi xảy ra khi lưu đề thi.')
     } finally {
       setSaving(false)
+      setSaveStep(null)
     }
   }
 
@@ -407,9 +440,28 @@ export default function TeacherExamCreate() {
               rồi trình bày lời giải kèm điểm từng bước (VD: "Tính đúng Δ = 1: 0,25đ") — AI dựa vào đó để chấm.
             </p>
           )}
-          <input type="file" accept=".docx" onChange={handleUploadWord} />
+          <input type="file" accept=".docx,.pdf,application/pdf" onChange={handleUploadWord} />
           {parsing && <p>Đang xử lý file...</p>}
           {parseNotice && <div className="explanation">{parseNotice}</div>}
+          <div className="explanation" style={{ marginTop: 8 }}>
+            <b>File PDF đề cho học sinh tải sau khi thi:</b>{' '}
+            {pdfFile ? (
+              <>
+                dùng file gốc <b>{pdfFile.name}</b>{' '}
+                <button type="button" className="btn secondary" style={{ padding: '2px 10px', fontSize: 12 }} onClick={() => setPdfFile(null)}>
+                  Bỏ file này
+                </button>
+              </>
+            ) : (
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, margin: 0 }}>
+                <input type="checkbox" style={{ width: 'auto', marginBottom: 0 }} checked={autoPdf} onChange={(e) => setAutoPdf(e.target.checked)} />
+                Tự tạo PDF từ câu hỏi (chỉ đề bài, không đáp án/lời giải) khi lưu đề
+              </label>
+            )}
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+              Có file PDF đề gốc? Chọn file .pdf ở ô phía trên. Học sinh chỉ thấy nút tải sau khi đã nộp bài.
+            </div>
+          </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button type="button" className="btn secondary" onClick={addManualQuestion}>
               + Thêm câu hỏi thủ công
@@ -579,7 +631,7 @@ export default function TeacherExamCreate() {
 
         {error && <p style={{ color: 'var(--danger)' }}>{error}</p>}
         <button className="btn" type="submit" disabled={saving}>
-          {saving ? 'Đang lưu...' : 'Lưu đề thi'}
+          {saving ? saveStep || 'Đang lưu...' : 'Lưu đề thi'}
         </button>
       </form>
       )}

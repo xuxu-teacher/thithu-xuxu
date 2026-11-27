@@ -2,6 +2,7 @@ import { ReactNode, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
+import { downloadPdfFromUrl } from '../utils/examPdf'
 
 interface Row {
   exam_id: string
@@ -34,6 +35,8 @@ export default function StudentDashboard() {
   const [rows, setRows] = useState<Row[]>([])
   const [progress, setProgress] = useState<ProgressRow[]>([])
   const [tuitionPaid, setTuitionPaid] = useState<boolean | null>(null)
+  const [pdfByExam, setPdfByExam] = useState<Record<string, string>>({}) // chỉ đề ĐÃ nộp (máy chủ lọc)
+  const [pdfBusy, setPdfBusy] = useState<string | null>(null)
   const [publicInfo, setPublicInfo] = useState<{ tuition_fee: string | null; schedule_info: string | null; study_duration: string | null } | null>(null)
 
   useEffect(() => {
@@ -43,6 +46,11 @@ export default function StudentDashboard() {
         p_student_id: student!.id,
       })
       setRows((data as Row[]) || [])
+
+      const { data: pdfs } = await supabase.rpc('list_submitted_exam_pdfs', { p_student_id: student!.id })
+      const map: Record<string, string> = {}
+      for (const p of (pdfs as { exam_id: string; pdf_url: string }[]) || []) map[p.exam_id] = p.pdf_url
+      setPdfByExam(map)
 
       const { data: prog } = await supabase.rpc('get_student_progress', { p_student_id: student!.id })
       setProgress((prog as ProgressRow[]) || [])
@@ -156,7 +164,26 @@ export default function StudentDashboard() {
           let action: ReactNode = null
 
           if (r.attempt_status === 'submitted') {
-            action = <Link to={`/student/exams/${r.exam_id}/result`}>Xem lại bài & lời giải →</Link>
+            const pdfUrl = pdfByExam[r.exam_id]
+            action = (
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                <Link to={`/student/exams/${r.exam_id}/result`}>Xem lại bài & lời giải →</Link>
+                {pdfUrl && (
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={pdfBusy === r.exam_id}
+                    onClick={async () => {
+                      setPdfBusy(r.exam_id)
+                      await downloadPdfFromUrl(pdfUrl, `Dot ${r.wave_number} - ${r.title}`)
+                      setPdfBusy(null)
+                    }}
+                  >
+                    {pdfBusy === r.exam_id ? '⏳ Đang tải...' : '📄 Tải đề thi PDF (để làm lại)'}
+                  </button>
+                )}
+              </div>
+            )
           } else if (!r.eligible) {
             action = <span className="badge wrong">Chưa đủ điều kiện thi (cần hoàn thành đợt trước)</span>
           } else if (now < open) {

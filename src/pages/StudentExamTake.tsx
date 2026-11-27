@@ -377,11 +377,22 @@ export default function StudentExamTake() {
         )}
 
         {q.part === 'short_answer' && (
+          // CỐ Ý dùng type="text" (KHÔNG dùng type="number" / inputMode="decimal"):
+          //  - type="number" trên Chrome trả về chuỗi rỗng khi gõ "1,5" -> mất bài làm;
+          //  - inputMode="decimal" trên iPhone không có phím dấu trừ "-".
+          // Máy chủ tự chuẩn hoá: 1,5 = 1.5 ; ,5 = 0,5 ; −2 = -2 (xem sa_normalize).
           <input
+            type="text"
+            inputMode="text"
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            maxLength={20}
             value={(answers[q.id] as string) || ''}
             disabled={locked}
             onChange={(e) => setAnswer(q.id, e.target.value)}
-            placeholder="Nhập câu trả lời (số thập phân dùng dấu phẩy hoặc dấu chấm đều được)..."
+            placeholder="Nhập đáp số, VD: -1,5 hoặc -1.5 (dấu phẩy hay dấu chấm đều được)"
           />
         )}
       </div>

@@ -1,5 +1,6 @@
 import JSZip from 'jszip'
 import { MCQOption, ParsedImage, QuestionPart, TrueFalseOption } from '../types'
+import { cleanShortAnswerText } from './scoring'
 
 /**
  * ĐỌC FILE WORD (.docx) THÀNH CÂU HỎI CÓ CẤU TRÚC
@@ -81,6 +82,40 @@ interface RawQuestion {
   images: ParsedImage[]
   solutionImages: ParsedImage[]
   points?: number // câu tự luận: điểm đọc từ "(1,0 điểm)"
+  answerConflict?: boolean // nguồn đáp án mâu thuẫn (VD gạch chân B nhưng lời giải ghi "Chọn C") -> GV rà lại
+}
+
+// ============================================================
+// NHẬN DIỆN ĐÁP ÁN GHI TRONG LỜI GIẢI
+// ============================================================
+/**
+ * "Chọn A", "Chọn đáp án B", "Chọn phương án C.", "Đáp án: D" -> 'A'..'D'.
+ * SỬA LỖI CŨ: regex /Chọn\s*([A-D])/i (không phân biệt hoa thường, không chặn chữ phía sau)
+ * bắt nhầm câu văn trong ĐỀ BÀI như "Chọn bất kỳ..." -> B, "Chọn các số..." -> C,
+ * rồi còn bỏ luôn dòng đó khỏi nội dung câu hỏi. Giờ chỉ nhận chữ IN HOA đứng riêng,
+ * và chỉ nhận trong lời giải hoặc trên một dòng ngắn chỉ ghi đáp án.
+ */
+const CHON_ANSWER_RE =
+  /(?:^|[\s.:;,(])(?:[Cc]h(?:ọn|on)\s*(?:(?:đáp|dap)\s*(?:án|an)|(?:phương|phuong)\s*(?:án|an))?|[ĐđDd](?:áp|ap)\s*(?:án|an)\s*[:.]?)\s*([A-D])(?![\p{L}\p{N}])/gu
+
+function matchChonAnswer(text: string, inSolution: boolean): string | null {
+  const t = text.replace(/<\/?u>/g, '').trim()
+  // Ngoài lời giải: chỉ nhận dòng ngắn kiểu "Chọn B." / "Đáp án: B" (không phải câu văn của đề)
+  if (!inSolution && t.length > 24) return null
+  const all = Array.from(t.matchAll(CHON_ANSWER_RE))
+  return all.length > 0 ? all[all.length - 1][1] : null // lần "Chọn X" cuối cùng = kết luận
+}
+
+/** Đáp án Đúng/Sai ghi trong lời giải: "a) Đúng", "b. Sai", "c - Đ", "Ý d sai" -> {a:true,...} */
+function parseTfFromSolution(solution: string): Record<string, boolean> {
+  const out: Record<string, boolean> = {}
+  const re = /(?:^|[\s(;,.|])(?:[ýÝ]\s*)?([a-d])\s*[).:\-–]?\s*(Đúng|Sai|ĐÚNG|SAI|đúng|sai|Đ|S)(?![\p{L}\p{N}])/gu
+  let m: RegExpExecArray | null
+  while ((m = re.exec(solution)) !== null) {
+    const v = m[2].toLowerCase()
+    if (out[m[1]] === undefined) out[m[1]] = v === 'đúng' || v === 'đ'
+  }
+  return out
 }
 
 // ============================================================
@@ -491,7 +526,6 @@ function parsePart1(paragraphs: ParagraphData[], startIdx: number, endIdx: numbe
 
   const qCauPattern = /^C(?:âu|au)\s*(\d+)\s*[.:]\s*(.*)/i
   const optionPattern = /^\s*([A-D])\s*[.)]\s*(.*)/i
-  const answerPattern = /Ch(?:ọn|on)\s*([A-D])/i
   const SECTION_RE = /PHẦN\s*\d|PHAN\s*\d|Trắc\s*nghiệm|Trac\s*nghiem/i
   const SOLUTION_RE = /^L(?:ời|oi)\s*gi(?:ải|ai)/i
 
@@ -512,10 +546,12 @@ function parsePart1(paragraphs: ParagraphData[], startIdx: number, endIdx: numbe
     if (!currentQ) return
     if (contentBuffer.length > 0 && !currentQ.text) currentQ.text = contentBuffer.join(' ').trim()
     if (solutionBuffer.length > 0) currentQ.solution = solutionBuffer.join('\n').trim()
-    if (!currentQ.correctAnswer && currentUnderlinedLetters.length > 0) {
-      const ans = currentUnderlinedLetters.find((l) => /^[A-D]$/i.test(l))
-      if (ans) currentQ.correctAnswer = ans.toUpperCase()
-    }
+    // Chỉ tính các chữ cái phương án A–D được gạch chân (không tính chữ gạch chân trong đề bài)
+    const underlined = Array.from(new Set(currentUnderlinedLetters.map((l) => l.toUpperCase()).filter((l) => /^[A-D]$/.test(l))))
+    if (!currentQ.correctAnswer && underlined.length > 0) currentQ.correctAnswer = underlined[0]
+    // Gạch chân nhiều phương án, hoặc gạch chân khác với "Chọn X" trong lời giải -> GV rà lại
+    if (underlined.length > 1 || (underlined.length === 1 && currentQ.correctAnswer !== underlined[0]))
+      currentQ.answerConflict = true
     if (currentQ.text) questions.push(currentQ)
   }
 
@@ -536,7 +572,7 @@ function parsePart1(paragraphs: ParagraphData[], startIdx: number, endIdx: numbe
       inSolution = false
       contentBuffer = cauM[2].trim() ? [cauM[2].trim()] : []
       solutionBuffer = []
-      currentUnderlinedLetters = para.hasUnderline ? [...para.underlinedSegments] : []
+      currentUnderlinedLetters = []
       currentOptionIdx = -1
       startedOptions = false
       attachImages(currentQ, para.imageRIds)
@@ -548,11 +584,19 @@ function parsePart1(paragraphs: ParagraphData[], startIdx: number, endIdx: numbe
     if (SOLUTION_RE.test(text)) {
       if (contentBuffer.length > 0 && !q.text) { q.text = contentBuffer.join(' ').trim(); contentBuffer = [] }
       collectingContent = false; inSolution = true; solutionBuffer = []
+      // "Lời giải: ... Chọn B" viết cùng dòng
+      const inline = matchChonAnswer(text, true)
+      if (inline) q.correctAnswer = inline
       if (para.imageRIds.length > 0) attachSolutionImages(q, para.imageRIds)
       continue
     }
-    const chonM = text.match(answerPattern)
-    if (chonM) { q.correctAnswer = chonM[1].toUpperCase(); continue }
+    const chon = matchChonAnswer(text, inSolution)
+    if (chon) {
+      // Lấy đáp án "Chọn X" cuối cùng trong lời giải; dòng vẫn được giữ trong lời giải
+      q.correctAnswer = chon
+      if (inSolution) solutionBuffer.push(text)
+      continue
+    }
 
     if (collectingContent && isSingleLineOptionPara(text)) {
       if (q.options.length === 0 && contentBuffer.length > 0) { q.text = contentBuffer.join(' ').trim(); contentBuffer = [] }
@@ -604,7 +648,6 @@ function parsePart1(paragraphs: ParagraphData[], startIdx: number, endIdx: numbe
     if (collectingContent && text && !inSolution && !startedOptions) {
       if (/^H(?:ình|inh)\s*\d+/i.test(text)) { attachImages(q, para.imageRIds); continue }
       contentBuffer.push(text)
-      if (para.hasUnderline) currentUnderlinedLetters.push(...para.underlinedSegments)
     }
     if (inSolution && text && !/^H(?:ình|inh)\s*\d+/i.test(text)) solutionBuffer.push(text)
     if (para.imageRIds.length > 0) {
@@ -647,6 +690,17 @@ function parsePart2(paragraphs: ParagraphData[], startIdx: number, endIdx: numbe
     if (!currentQ) return
     if (contentBuffer.length > 0 && !currentQ.text) currentQ.text = contentBuffer.join(' ').trim()
     if (solutionBuffer.length > 0) currentQ.solution = solutionBuffer.join(' ').trim()
+    // Không gạch chân ý nào -> thử đọc đáp án ghi trong lời giải ("a) Đúng  b) Sai ...")
+    if (!currentQ.options.some((o) => o.isCorrect) && currentQ.solution) {
+      const fromSol = parseTfFromSolution(currentQ.solution)
+      const keys = Object.keys(fromSol)
+      if (keys.length > 0) {
+        for (const o of currentQ.options) if (fromSol[o.letter] !== undefined) o.isCorrect = fromSol[o.letter]
+        // Lời giải không nêu đủ 4 ý -> GV rà lại
+        if (currentQ.options.some((o) => fromSol[o.letter] === undefined)) currentQ.answerConflict = true
+        currentQ.correctAnswer = 'from_solution'
+      }
+    }
     if (currentQ.text) questions.push(currentQ)
   }
 
@@ -722,7 +776,8 @@ function parsePart3(paragraphs: ParagraphData[], startIdx: number, endIdx: numbe
   let solutionBuffer: string[] = []
 
   const qPattern = /^C(?:âu|au)\s*(\d+)\s*[.:]\s*(.*)/i
-  const ansPattern = /^[*\s]*(?:Đ|D)áp\s*(?:án|an)[:\s]*(.+)/i
+  // "Đáp án: ..." HOẶC "Đáp số: ..." (công cụ Chuẩn hoá Word chèn dòng "Đáp số") — trước đây bỏ sót "Đáp số"
+  const ansPattern = /^[*\s]*(?:Đ|D)(?:áp|ap)\s*(?:án|an|số|so)\s*[:.]?\s*(.+)/i
   const SECTION_RE = /PHẦN\s*\d|PHAN\s*\d/i
   const SOLUTION_RE = /^L(?:ời|oi)\s*gi(?:ải|ai)/i
 
@@ -769,7 +824,11 @@ function parsePart3(paragraphs: ParagraphData[], startIdx: number, endIdx: numbe
       continue
     }
     const ansM = text.match(ansPattern)
-    if (ansM) { q.correctAnswer = ansM[1].trim(); continue }
+    if (ansM) {
+      const v = cleanShortAnswerText(ansM[1])
+      if (v) q.correctAnswer = v
+      continue
+    }
 
     if (collectingContent && text) {
       if (/^H(?:ình|inh)\s*\d+/i.test(text)) { attachImages(q, para.imageRIds); continue }
@@ -930,7 +989,7 @@ function rawToDraft(q: RawQuestion, index: number): DraftQuestionData {
       content_html: contentHtml, options,
       correct_answer: q.correctAnswer || 'A',
       explanation_html: explanationHtml, points: 0.25,
-      needsReview: !q.correctAnswer || hasMathIssue,
+      needsReview: !q.correctAnswer || !!q.answerConflict || hasMathIssue,
     }
   }
 
@@ -946,7 +1005,7 @@ function rawToDraft(q: RawQuestion, index: number): DraftQuestionData {
       content_html: contentHtml, options,
       correct_answer: '',
       explanation_html: explanationHtml, points: 1,
-      needsReview: !options.some((o) => o.correct) || hasMathIssue,
+      needsReview: (!options.some((o) => o.correct) && q.correctAnswer !== 'from_solution') || !!q.answerConflict || hasMathIssue,
     }
   }
 
