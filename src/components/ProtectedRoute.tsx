@@ -1,6 +1,7 @@
 import { Navigate } from 'react-router-dom'
 import { ReactNode } from 'react'
 import { useAuth } from '../context/AuthContext'
+import StudentEmailGate from './StudentEmailGate'
 
 export function TeacherRoute({ children }: { children: ReactNode }) {
   const { teacher, loadingTeacher } = useAuth()
@@ -12,5 +13,5 @@ export function TeacherRoute({ children }: { children: ReactNode }) {
 export function StudentRoute({ children }: { children: ReactNode }) {
   const { student } = useAuth()
   if (!student) return <Navigate to="/student/login" replace />
-  return <>{children}</>
+  return <StudentEmailGate>{children}</StudentEmailGate>
 }

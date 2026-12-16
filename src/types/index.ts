@@ -154,6 +154,7 @@ export interface Student {
   full_name: string
   phone?: string | null
   tuition_paid?: boolean
+  email?: string | null
 }
 
 export interface Attempt {

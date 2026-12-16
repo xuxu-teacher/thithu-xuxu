@@ -1,4 +1,5 @@
 import { CSSProperties, useEffect, useMemo, useRef, useState } from 'react'
+import { supabase } from '../lib/supabaseClient'
 import { Student } from '../types'
 import {
   DEFAULT_TEMPLATE,
@@ -30,6 +31,8 @@ interface SendState {
 
 const SEND_DELAY_MS = 500
 const REQUEST_TIMEOUT_MS = 15000
+const EMAIL_TIMEOUT_MS = 30000
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 const overlayStyle: CSSProperties = {
@@ -61,7 +64,7 @@ const sectionStyle: CSSProperties = {
 export default function TuitionReminderModal({ classId, students, onClose }: Props) {
   const [settings, setSettings] = useState<ReminderSettings>(() => loadSettings())
   const [webhook, setWebhook] = useState<WebhookSettings>(() => loadWebhook())
-  const [tab, setTab] = useState<'zalo' | 'auto'>('zalo')
+  const [tab, setTab] = useState<'zalo' | 'auto' | 'email'>('zalo')
   const [reminded, setReminded] = useState<string[]>(() => loadReminded(classId, loadSettings().kyHoc))
   const [toast, setToast] = useState<{ text: string; kind: 'ok' | 'error' } | null>(null)
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -72,12 +75,11 @@ export default function TuitionReminderModal({ classId, students, onClose }: Pro
       students.map((s) => ({
         student: s,
         phone: normalizeVNPhone(s.phone),
+        email: EMAIL_RE.test((s.email || '').trim()) ? (s.email || '').trim() : '',
       })),
     [students]
   )
-  const [selected, setSelected] = useState<Set<string>>(
-    () => new Set(rows.filter((r) => r.phone).map((r) => r.student.id))
-  )
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(students.map((s) => s.id)))
   const [sendStates, setSendStates] = useState<Record<string, SendState>>({})
   const [running, setRunning] = useState(false)
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
@@ -157,7 +159,37 @@ export default function TuitionReminderModal({ classId, students, onClose }: Pro
   }
 
   // ───── Tab 2: Webhook hàng loạt ─────
+  async function postEmail(student: Student): Promise<SendState> {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), EMAIL_TIMEOUT_MS)
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      const { data } = await supabase.auth.getSession()
+      if (data.session?.access_token) headers.Authorization = `Bearer ${data.session.access_token}`
+      const res = await fetch('/api/email', {
+        method: 'POST',
+        headers,
+        signal: controller.signal,
+        body: JSON.stringify({
+          class_id: classId,
+          student_id: student.id,
+          subject: renderMessage(settings.emailSubject, settings, student),
+          message: renderMessage(settings.template, settings, student),
+        }),
+      })
+      const json = await res.json().catch(() => null)
+      if (!res.ok) return { status: 'failed', error: json?.error || `Lỗi máy chủ (HTTP ${res.status})` }
+      return { status: 'success' }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return { status: 'failed', error: 'Quá thời gian chờ (30 giây)' }
+      return { status: 'failed', error: 'Mất kết nối mạng' }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   async function postOne(student: Student, phone: string): Promise<SendState> {
+    if (tab === 'email') return postEmail(student)
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
     try {
@@ -185,6 +217,10 @@ export default function TuitionReminderModal({ classId, students, onClose }: Pro
   }
 
   function validateWebhookUrl(): string | null {
+    if (tab === 'email') {
+      if (!settings.emailSubject.trim()) return 'Hãy nhập tiêu đề email.'
+      return null
+    }
     const u = webhook.url.trim()
     if (!u) return 'Hãy nhập Webhook URL.'
     try {
@@ -210,9 +246,9 @@ export default function TuitionReminderModal({ classId, students, onClose }: Pro
       showToast(urlError, 'error')
       return
     }
-    const targets = rows.filter((r) => selected.has(r.student.id) && r.phone)
+    const targets = rows.filter((r) => selected.has(r.student.id) && canSend(r))
     if (targets.length === 0) {
-      showToast('Chưa chọn học sinh nào có SĐT hợp lệ.', 'error')
+      showToast(tab === 'email' ? 'Chưa chọn học sinh nào có Gmail.' : 'Chưa chọn học sinh nào có SĐT hợp lệ.', 'error')
       return
     }
     stopRef.current = false
@@ -247,6 +283,10 @@ export default function TuitionReminderModal({ classId, students, onClose }: Pro
     })
   }
 
+  function canSend(r: { phone: string; email: string }) {
+    return tab === 'email' ? !!r.email : !!r.phone
+  }
+
   function toggleSelect(id: string) {
     setSelected((prev) => {
       const next = new Set(prev)
@@ -256,10 +296,11 @@ export default function TuitionReminderModal({ classId, students, onClose }: Pro
     })
   }
 
-  const selectable = rows.filter((r) => r.phone)
+  const selectable = rows.filter(canSend)
   const allSelected = selectable.length > 0 && selectable.every((r) => selected.has(r.student.id))
   const selectedCount = selectable.filter((r) => selected.has(r.student.id)).length
   const missingPhone = rows.filter((r) => !r.phone).length
+  const missingEmail = rows.filter((r) => !r.email).length
 
   return (
     <div style={overlayStyle} onMouseDown={(e) => e.target === e.currentTarget && !running && onClose()}>
@@ -341,8 +382,11 @@ export default function TuitionReminderModal({ classId, students, onClose }: Pro
             <button className={`btn ${tab === 'zalo' ? '' : 'secondary'}`} onClick={() => setTab('zalo')}>
               💬 Gửi nhanh qua Zalo cá nhân
             </button>
-            <button className={`btn ${tab === 'auto' ? '' : 'secondary'}`} onClick={() => setTab('auto')}>
+            <button className={`btn ${tab === 'auto' ? '' : 'secondary'}`} disabled={running} onClick={() => setTab('auto')}>
               🤖 Gửi tự động hàng loạt (Webhook)
+            </button>
+            <button className={`btn ${tab === 'email' ? '' : 'secondary'}`} disabled={running} onClick={() => setTab('email')}>
+              ✉️ Gửi hàng loạt qua Gmail (1 nút)
             </button>
             {reminded.length > 0 && (
               <button className="btn secondary" style={{ marginLeft: 'auto', fontSize: 12.5 }} onClick={resetReminded}>
@@ -351,7 +395,12 @@ export default function TuitionReminderModal({ classId, students, onClose }: Pro
             )}
           </div>
 
-          {missingPhone > 0 && (
+          {tab === 'email' && missingEmail > 0 && (
+            <p style={{ fontSize: 12.5, color: '#b45309' }}>
+              ⚠ {missingEmail} học sinh chưa có Gmail (em sẽ được yêu cầu nhập khi đăng nhập lần tới) — không gửi được cho các em này.
+            </p>
+          )}
+          {tab !== 'email' && missingPhone > 0 && (
             <p style={{ fontSize: 12.5, color: '#b45309' }}>
               ⚠ {missingPhone} học sinh chưa có SĐT hợp lệ (trống hoặc sai định dạng) — không thể gửi cho các em này.
             </p>
@@ -391,8 +440,18 @@ export default function TuitionReminderModal({ classId, students, onClose }: Pro
             </table>
           )}
 
-          {tab === 'auto' && (
+          {tab !== 'zalo' && (
             <div>
+              {tab === 'email' && (
+                <div style={{ marginBottom: 8 }}>
+                  <label>Tiêu đề email</label>
+                  <input value={settings.emailSubject} onChange={(e) => setField('emailSubject', e.target.value)} />
+                  <p style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+                    Nội dung email là khung soạn ở Phần A. Gửi miễn phí qua Gmail của cô (tối đa khoảng 500 email/ngày); cần cài đặt một lần, xem SETUP_EMAIL.md.
+                  </p>
+                </div>
+              )}
+              {tab === 'auto' && (<>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '0 14px' }}>
                 <div>
                   <label>Webhook URL (n8n, Make.com, Zapier, API Zalo ZNS/SMS...)</label>
@@ -413,6 +472,7 @@ export default function TuitionReminderModal({ classId, students, onClose }: Pro
                 Cấu hình được lưu trên trình duyệt này. Webhook cần cho phép CORS từ trang web này. Hệ thống gửi POST JSON gồm ma_hs, ho_ten, so_dien_thoai,
                 tin_nhan_da_render, cách nhau 500ms mỗi tin.
               </p>
+              </>)}
 
               {progress && (
                 <div style={{ marginBottom: 12 }}>
@@ -441,7 +501,7 @@ export default function TuitionReminderModal({ classId, students, onClose }: Pro
 
               <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
                 <button className="btn" onClick={handleSendBatch} disabled={running || selectedCount === 0}>
-                  🚀 Gửi tự động cho {selectedCount} học sinh
+                  🚀 {tab === 'email' ? 'Gửi email cho' : 'Gửi tự động cho'} {selectedCount} học sinh
                 </button>
                 {running && (
                   <button className="btn danger" onClick={() => (stopRef.current = true)}>
@@ -464,28 +524,29 @@ export default function TuitionReminderModal({ classId, students, onClose }: Pro
                     </th>
                     <th>Mã HS</th>
                     <th>Họ tên</th>
-                    <th>SĐT</th>
+                    <th>{tab === 'email' ? 'Gmail' : 'SĐT'}</th>
                     <th>Trạng thái</th>
                     <th></th>
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map(({ student, phone }) => {
+                  {rows.map(({ student, phone, email }) => {
                     const st = sendStates[student.id]
+                    const ok = tab === 'email' ? !!email : !!phone
                     return (
                       <tr key={student.id}>
                         <td>
                           <input
                             type="checkbox"
                             style={{ width: 'auto', marginBottom: 0 }}
-                            checked={selected.has(student.id) && !!phone}
-                            disabled={running || !phone}
+                            checked={selected.has(student.id) && ok}
+                            disabled={running || !ok}
                             onChange={() => toggleSelect(student.id)}
                           />
                         </td>
                         <td>{student.student_code}</td>
                         <td>{student.full_name}</td>
-                        <td>{phone || <span style={{ color: 'var(--danger)' }}>Thiếu / sai SĐT</span>}</td>
+                        <td>{tab === 'email' ? email || <span style={{ color: 'var(--danger)' }}>Chưa có Gmail</span> : phone || <span style={{ color: 'var(--danger)' }}>Thiếu / sai SĐT</span>}</td>
                         <td>
                           {!st && reminded.includes(student.id) && <span className="badge correct">Đã nhắc</span>}
                           {!st && !reminded.includes(student.id) && <span className="badge">Chờ gửi</span>}

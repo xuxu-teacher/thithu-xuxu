@@ -34,6 +34,7 @@ export interface ReminderSettings {
   soTaiKhoan: string
   chuTaiKhoan: string
   template: string
+  emailSubject: string
 }
 
 export interface WebhookSettings {
@@ -57,6 +58,7 @@ export const DEFAULT_SETTINGS: ReminderSettings = {
   soTaiKhoan: '',
   chuTaiKhoan: '',
   template: DEFAULT_TEMPLATE,
+  emailSubject: 'Nhắc nộp học phí {ky_hoc}',
 }
 
 const SETTINGS_KEY = 'tuition_reminder_settings_v1'

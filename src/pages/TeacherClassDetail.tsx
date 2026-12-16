@@ -76,12 +76,15 @@ export default function TeacherClassDetail() {
     setTuitionFee(room?.tuition_fee || '')
     setScheduleInfo(room?.schedule_info || '')
     setStudyDuration(room?.study_duration || '')
-    const { data: s } = await supabase
-      .from('students')
-      .select('id, class_id, student_code, full_name, phone, tuition_paid')
-      .eq('class_id', classId)
-      .order('student_code')
-    setStudents((s as Student[]) || [])
+    // Cột email chỉ có sau khi chạy supabase/schema_student_email.sql — chưa chạy thì tự lùi về danh sách cột cũ.
+    const base = 'id, class_id, student_code, full_name, phone, tuition_paid'
+    const withEmail = await supabase.from('students').select(`${base}, email`).eq('class_id', classId).order('student_code')
+    let list: unknown = withEmail.data
+    if (withEmail.error) {
+      const r = await supabase.from('students').select(base).eq('class_id', classId).order('student_code')
+      list = r.data
+    }
+    setStudents((list as Student[]) || [])
     const { data: e } = await supabase
       .from('exams')
       .select('*')
