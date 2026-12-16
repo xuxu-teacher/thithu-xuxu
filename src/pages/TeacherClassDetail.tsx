@@ -4,6 +4,7 @@ import * as XLSX from 'xlsx'
 import { supabase } from '../lib/supabaseClient'
 import { ClassRoom, Exam, Student } from '../types'
 import ClassOverallStats from '../components/ClassOverallStats'
+import TuitionReminderModal from '../components/TuitionReminderModal'
 
 function randomCode(prefix: string) {
   return prefix + Math.random().toString(36).slice(2, 7).toUpperCase()
@@ -66,6 +67,7 @@ export default function TeacherClassDetail() {
   const [scheduleInfo, setScheduleInfo] = useState('')
   const [studyDuration, setStudyDuration] = useState('')
   const [savingPublicInfo, setSavingPublicInfo] = useState(false)
+  const [showReminder, setShowReminder] = useState(false)
 
   async function loadAll() {
     const { data: c } = await supabase.from('classes').select('*').eq('id', classId).single()
@@ -261,6 +263,8 @@ export default function TeacherClassDetail() {
     if (error) alert('Lỗi khi cập nhật học phí: ' + error.message)
   }
 
+  const unpaidStudents = students.filter((s) => !s.tuition_paid)
+
   if (!classRoom) return <div className="container">Đang tải...</div>
 
   return (
@@ -338,6 +342,18 @@ export default function TeacherClassDetail() {
           </p>
         )}
 
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 10 }}>
+          <button
+            type="button"
+            className="btn accent"
+            disabled={unpaidStudents.length === 0}
+            onClick={() => setShowReminder(true)}
+            title={unpaidStudents.length === 0 ? 'Không có học sinh nào chưa nộp học phí' : undefined}
+          >
+            📣 Gửi nhắc học phí ({unpaidStudents.length})
+          </button>
+        </div>
+
         <table className="list">
           <thead>
             <tr>
@@ -390,6 +406,10 @@ export default function TeacherClassDetail() {
           </tbody>
         </table>
       </div>
+
+      {showReminder && (
+        <TuitionReminderModal classId={classId!} students={unpaidStudents} onClose={() => setShowReminder(false)} />
+      )}
 
       <div className="card">
         <h3>📈 Thống kê tổng hợp của lớp (qua tất cả các đợt thi)</h3>
