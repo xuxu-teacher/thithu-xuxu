@@ -1,4 +1,5 @@
 import { CSSProperties, useEffect, useMemo, useRef, useState } from 'react'
+import { supabase } from '../lib/supabaseClient'
 import { Student } from '../types'
 import {
   DEFAULT_TEMPLATE,
@@ -30,6 +31,7 @@ interface SendState {
 
 const SEND_DELAY_MS = 500
 const REQUEST_TIMEOUT_MS = 15000
+const ZNS_TIMEOUT_MS = 30000
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 const overlayStyle: CSSProperties = {
@@ -61,7 +63,7 @@ const sectionStyle: CSSProperties = {
 export default function TuitionReminderModal({ classId, students, onClose }: Props) {
   const [settings, setSettings] = useState<ReminderSettings>(() => loadSettings())
   const [webhook, setWebhook] = useState<WebhookSettings>(() => loadWebhook())
-  const [tab, setTab] = useState<'zalo' | 'auto'>('zalo')
+  const [tab, setTab] = useState<'zns' | 'zalo' | 'auto'>('zns')
   const [reminded, setReminded] = useState<string[]>(() => loadReminded(classId, loadSettings().kyHoc))
   const [toast, setToast] = useState<{ text: string; kind: 'ok' | 'error' } | null>(null)
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -157,7 +159,43 @@ export default function TuitionReminderModal({ classId, students, onClose }: Pro
   }
 
   // ───── Tab 2: Webhook hàng loạt ─────
+  async function postZns(student: Student): Promise<SendState> {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), ZNS_TIMEOUT_MS)
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      const { data } = await supabase.auth.getSession()
+      if (data.session?.access_token) headers.Authorization = `Bearer ${data.session.access_token}`
+      const res = await fetch('/api/zns', {
+        method: 'POST',
+        headers,
+        signal: controller.signal,
+        body: JSON.stringify({
+          class_id: classId,
+          student_id: student.id,
+          params: {
+            ky_hoc: settings.kyHoc,
+            han_nop: settings.hanNop,
+            so_tien: settings.soTien,
+            ngan_hang: settings.nganHang,
+            so_tai_khoan: settings.soTaiKhoan,
+            chu_tai_khoan: settings.chuTaiKhoan,
+          },
+        }),
+      })
+      const json = await res.json().catch(() => null)
+      if (!res.ok) return { status: 'failed', error: json?.error || `Lỗi máy chủ (HTTP ${res.status})` }
+      return { status: 'success' }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return { status: 'failed', error: 'Quá thời gian chờ (30 giây)' }
+      return { status: 'failed', error: 'Mất kết nối mạng' }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   async function postOne(student: Student, phone: string): Promise<SendState> {
+    if (tab === 'zns') return postZns(student)
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
     try {
@@ -185,6 +223,19 @@ export default function TuitionReminderModal({ classId, students, onClose }: Pro
   }
 
   function validateWebhookUrl(): string | null {
+    if (tab === 'zns') {
+      const missing = [
+        ['kỳ học phí', settings.kyHoc],
+        ['hạn nộp', settings.hanNop],
+        ['số tiền', settings.soTien],
+        ['ngân hàng', settings.nganHang],
+        ['số tài khoản', settings.soTaiKhoan],
+        ['chủ tài khoản', settings.chuTaiKhoan],
+      ]
+        .filter(([, v]) => !v.trim())
+        .map(([k]) => k)
+      return missing.length ? `Hãy điền đủ thông tin ở Phần A (còn thiếu: ${missing.join(', ')}).` : null
+    }
     const u = webhook.url.trim()
     if (!u) return 'Hãy nhập Webhook URL.'
     try {
@@ -215,6 +266,11 @@ export default function TuitionReminderModal({ classId, students, onClose }: Pro
       showToast('Chưa chọn học sinh nào có SĐT hợp lệ.', 'error')
       return
     }
+    if (
+      tab === 'zns' &&
+      !window.confirm(`Gửi tin nhắc học phí qua Zalo OA cho ${targets.length} học sinh? Mỗi tin ZNS có thể bị tính phí theo bảng giá của Zalo.`)
+    )
+      return
     stopRef.current = false
     setRunning(true)
     setSummary(null)
@@ -338,11 +394,14 @@ export default function TuitionReminderModal({ classId, students, onClose }: Pro
         <div style={sectionStyle}>
           <h3>B. Cách gửi tin nhắn</h3>
           <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-            <button className={`btn ${tab === 'zalo' ? '' : 'secondary'}`} onClick={() => setTab('zalo')}>
-              💬 Gửi nhanh qua Zalo cá nhân
+            <button className={`btn ${tab === 'zns' ? '' : 'secondary'}`} disabled={running} onClick={() => setTab('zns')}>
+              ⚡ Gửi tự động qua Zalo OA (1 nút)
             </button>
-            <button className={`btn ${tab === 'auto' ? '' : 'secondary'}`} onClick={() => setTab('auto')}>
-              🤖 Gửi tự động hàng loạt (Webhook)
+            <button className={`btn ${tab === 'zalo' ? '' : 'secondary'}`} disabled={running} onClick={() => setTab('zalo')}>
+              💬 Gửi thủ công qua Zalo cá nhân
+            </button>
+            <button className={`btn ${tab === 'auto' ? '' : 'secondary'}`} disabled={running} onClick={() => setTab('auto')}>
+              🤖 Webhook (n8n/Make/SMS)
             </button>
             {reminded.length > 0 && (
               <button className="btn secondary" style={{ marginLeft: 'auto', fontSize: 12.5 }} onClick={resetReminded}>
@@ -391,8 +450,15 @@ export default function TuitionReminderModal({ classId, students, onClose }: Pro
             </table>
           )}
 
-          {tab === 'auto' && (
+          {tab !== 'zalo' && (
             <div>
+              {tab === 'zns' && (
+                <p style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+                  Máy chủ gửi qua Zalo OA/ZNS theo <b>mẫu đã được Zalo duyệt</b> (nội dung do mẫu quyết định; các ô ở Phần A điền vào tham số của mẫu). Chỉ gửi cho
+                  học sinh có Zalo dùng đúng SĐT đã nhập. Chưa cài đặt? Xem SETUP_ZNS.md.
+                </p>
+              )}
+              {tab === 'auto' && (<>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '0 14px' }}>
                 <div>
                   <label>Webhook URL (n8n, Make.com, Zapier, API Zalo ZNS/SMS...)</label>
@@ -413,6 +479,7 @@ export default function TuitionReminderModal({ classId, students, onClose }: Pro
                 Cấu hình được lưu trên trình duyệt này. Webhook cần cho phép CORS từ trang web này. Hệ thống gửi POST JSON gồm ma_hs, ho_ten, so_dien_thoai,
                 tin_nhan_da_render, cách nhau 500ms mỗi tin.
               </p>
+              </>)}
 
               {progress && (
                 <div style={{ marginBottom: 12 }}>
@@ -441,7 +508,7 @@ export default function TuitionReminderModal({ classId, students, onClose }: Pro
 
               <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
                 <button className="btn" onClick={handleSendBatch} disabled={running || selectedCount === 0}>
-                  🚀 Gửi tự động cho {selectedCount} học sinh
+                  🚀 {tab === 'zns' ? 'Gửi cho tất cả' : 'Gửi tự động cho'} {selectedCount} học sinh
                 </button>
                 {running && (
                   <button className="btn danger" onClick={() => (stopRef.current = true)}>
