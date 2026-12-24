@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
-import { EssayAnswerView, ExamFilesForStudent, Question, ScoringMethod, StudentAnswer, MCQOption, TrueFalseOption } from '../types'
+import { EssayAnswerView, Question, ScoringMethod, StudentAnswer, MCQOption, TrueFalseOption } from '../types'
 import { normalizeMcqKey, scoreQuestion } from '../utils/scoring'
 import { downloadPdfFromUrl, generateExamPdf } from '../utils/examPdf'
+import { fetchExamFiles } from '../utils/examFilesApi'
 import ExamFileButtons from '../components/ExamFileButtons'
 import MathRenderer from '../components/MathRenderer'
 import SimilarPracticeWidget from '../components/SimilarPracticeWidget'
@@ -77,18 +78,10 @@ export default function StudentResult() {
       ])
       await loadAttempt()
       // File đề + lời giải: máy chủ chỉ trả URL khi học sinh ĐÃ nộp bài; chưa nộp -> null.
-      const { data: f, error: fErr } = await supabase
-        .rpc('get_exam_files', { p_exam_id: examId, p_student_id: student!.id })
-        .maybeSingle()
-      if (fErr) {
-        // Trước đây lỗi này bị nuốt im lặng -> nút tải biến mất mà không ai biết vì sao
-        console.error('get_exam_files', fErr)
-        setFilesErr('Chưa lấy được file đính kèm (' + fErr.message + ').')
-      } else {
-        const ff = f as ExamFilesForStudent | null
-        setServerSubmitted(!!ff?.has_submitted)
-        setFiles({ source: ff?.source_url || null, solution: ff?.solution_url || null })
-      }
+      const f = await fetchExamFiles(examId!, student!.id)
+      setServerSubmitted(f.submitted)
+      setFiles(f.files)
+      setFilesErr(f.error ? 'Chưa lấy được file đính kèm (' + f.error + ').' : null)
       setExamTitle(((examInfo as { title?: string } | null)?.title) || 'de-thi')
       const qList = (qs as Question[]) || []
       setScoringMethod(((examInfo as { scoring_method?: ScoringMethod } | null)?.scoring_method) || 'ministry_partial')

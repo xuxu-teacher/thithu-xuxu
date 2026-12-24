@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import { Chapter, Lesson } from '../types'
+import { LinkStatus, checkGoogleLinks } from '../utils/checkLinks'
 import { uploadLessonFile } from '../utils/uploadLessonFile'
 
 export default function TeacherLessons() {
@@ -18,6 +19,27 @@ export default function TeacherLessons() {
   const [newSolutionFileLink, setNewSolutionFileLink] = useState<Record<string, string>>({})
   const [uploadingField, setUploadingField] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // Trạng thái chia sẻ của các link Google Drive (kiểm tra như học sinh chưa đăng nhập)
+  const [linkStatus, setLinkStatus] = useState<Record<string, LinkStatus>>({})
+  const [checking, setChecking] = useState(false)
+
+  async function runLinkCheck(list: Lesson[]) {
+    setChecking(true)
+    const r = await checkGoogleLinks(list.flatMap((l) => [l.link, l.exam_file_link, l.solution_file_link]))
+    setLinkStatus((p) => ({ ...p, ...r }))
+    setChecking(false)
+  }
+
+  const allLessons = Object.values(lessonsByChapter).flat()
+  const blocked = allLessons.flatMap((l) =>
+    [
+      { what: 'Bài giảng', url: l.link },
+      { what: 'Đề', url: l.exam_file_link },
+      { what: 'Lời giải', url: l.solution_file_link },
+    ]
+      .filter((x) => x.url && (linkStatus[x.url] === 'private' || linkStatus[x.url] === 'missing'))
+      .map((x) => ({ key: `${l.id}:${x.what}`, lesson: l.title, what: x.what, url: x.url!, status: linkStatus[x.url!] })),
+  )
 
   async function loadChapters() {
     const { data: ch } = await supabase
@@ -41,6 +63,7 @@ export default function TeacherLessons() {
         grouped[l.chapter_id].push(l)
       }
       setLessonsByChapter(grouped)
+      runLinkCheck((ls as Lesson[]) || [])
     } else {
       setLessonsByChapter({})
     }
@@ -141,6 +164,29 @@ export default function TeacherLessons() {
           <option value="12">Khối 12</option>
         </select>
       </div>
+
+      {blocked.length > 0 && (
+        <div className="card" style={{ border: '1px solid var(--danger)' }}>
+          <h3 style={{ marginTop: 0 }}>🔒 {blocked.length} link học sinh chưa mở được</h3>
+          <p style={{ fontSize: 13 }}>
+            Mở từng link → <b>Chia sẻ</b> → Quyền truy cập chung → <b>Bất kỳ ai có đường liên kết</b> (Người xem). Nếu
+            các file nằm chung một thư mục Drive, chỉ cần chia sẻ thư mục đó.
+          </p>
+          <ul style={{ fontSize: 13.5, margin: '0 0 10px' }}>
+            {blocked.map((b) => (
+              <li key={b.key}>
+                {b.lesson} — {b.what}: {b.status === 'missing' ? 'file không còn tồn tại' : 'chưa chia sẻ'}{' '}
+                <a href={b.url} target="_blank" rel="noreferrer">
+                  Mở link →
+                </a>
+              </li>
+            ))}
+          </ul>
+          <button type="button" className="btn secondary" disabled={checking} onClick={() => runLinkCheck(allLessons)}>
+            {checking ? '⏳ Đang kiểm tra...' : '🔄 Kiểm tra lại'}
+          </button>
+        </div>
+      )}
 
       <div className="card">
         <h3>+ Thêm chương mới (Khối {grade})</h3>

@@ -2,6 +2,7 @@ import { ReactNode, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
+import { fetchSubmittedExamFiles } from '../utils/examFilesApi'
 import ExamFileButtons from '../components/ExamFileButtons'
 
 interface Row {
@@ -48,15 +49,9 @@ export default function StudentDashboard() {
       })
       setRows((data as Row[]) || [])
 
-      const { data: fl, error: flErr } = await supabase.rpc('list_submitted_exam_files', { p_student_id: student!.id })
-      if (flErr) {
-        console.error('list_submitted_exam_files', flErr)
-        setFilesErr('Chưa lấy được file đính kèm (' + flErr.message + ').')
-      }
-      const map: Record<string, { source: string | null; solution: string | null }> = {}
-      for (const f of (fl as { exam_id: string; source_url: string | null; solution_url: string | null }[]) || [])
-        map[f.exam_id] = { source: f.source_url, solution: f.solution_url }
-      setFilesByExam(map)
+      const fl = await fetchSubmittedExamFiles(student!.id)
+      setFilesErr(fl.error ? 'Chưa lấy được file đính kèm (' + fl.error + ').' : null)
+      setFilesByExam(fl.map)
 
       const { data: prog } = await supabase.rpc('get_student_progress', { p_student_id: student!.id })
       setProgress((prog as ProgressRow[]) || [])
