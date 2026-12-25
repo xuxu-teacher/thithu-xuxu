@@ -1,92 +1,133 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import { Question, StudentAnswer, TrueFalseOption, MCQOption, EssayImage } from '../types'
 import MathRenderer from '../components/MathRenderer'
 import { PART_TITLES, groupByPart } from '../utils/examParts'
 import { MAX_ESSAY_IMAGES, compressImage, listEssays, removeEssayImage, uploadEssayImage } from '../utils/essayApi'
+import { callRpc, retryMessage, sleep } from '../utils/net'
+import { Answers, clearDraft, pruneDrafts, readDraft, writeDraft } from '../utils/examDraft'
+import { enterExam, fetchExamContent } from '../utils/examSession'
 
-interface AttemptInfo {
-  answers: Record<string, StudentAnswer> | null
-  objective_locked_at: string | null
-  main_deadline: string | null
-  final_deadline: string | null
-  server_now: string
-  has_essay: boolean
+type Phase = 'main' | 'grace' | 'ended'
+type SaveState = 'idle' | 'local' | 'synced' | 'offline' | 'unsaved'
+type SubmitOutcome = 'done' | 'busy' | 'retry' | 'rejected'
+
+const PICKING_GRACE_MS = 120_000 // mở camera/thư viện ảnh để tải bài tự luận không tính là "rời tab"
+const LATE_LIMIT_MS = 5 * 60_000 // khớp late_submit_allowance() trong schema_performance.sql
+const SUBMIT_JITTER_MS = 5000 // hết giờ: mỗi máy nộp lệch nhau 0–5 giây để máy chủ không bị dồn
+
+const SAVE_TEXT: Record<Exclude<SaveState, 'idle'>, string> = {
+  local: '✓ Đã lưu trên máy này',
+  synced: '✓ Đã lưu trên máy này và trên máy chủ',
+  offline: '✓ Đã lưu trên máy này — chưa gửi được lên máy chủ, hệ thống sẽ tự gửi lại',
+  unsaved: '⚠ Trình duyệt không cho lưu tạm trên máy — đừng đóng hoặc tải lại trang, nhớ bấm Nộp bài',
 }
 
-type Phase = 'main' | 'grace'
-
-const AUTOSAVE_DELAY_MS = 1500
-const PICKING_GRACE_MS = 120_000 // mở camera/thư viện ảnh để tải bài tự luận không tính là "rời tab"
+/** Khoảng nghỉ giữa 2 lần đồng bộ: ~60 giây, lệch ngẫu nhiên. Máy không lưu nháp được thì gửi dày hơn. */
+function syncDelay(state: SaveState): number {
+  const base = state === 'unsaved' ? 15_000 : state === 'offline' ? 25_000 : 60_000
+  return base + Math.random() * base * 0.25
+}
 
 export default function StudentExamTake() {
   const { examId } = useParams()
   const { student } = useAuth()
   const navigate = useNavigate()
+  const ids = { p_exam_id: examId, p_student_id: student!.id }
 
   const [questions, setQuestions] = useState<Question[]>([])
-  const [answers, setAnswers] = useState<Record<string, StudentAnswer>>({})
-  const [error, setError] = useState<string | null>(null)
+  const [answers, setAnswers] = useState<Answers>({})
+  const [error, setError] = useState<{ message: string; canRetry: boolean } | null>(null)
   const [loading, setLoading] = useState(true)
+  const [loadNote, setLoadNote] = useState<string | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
   const [tabSwitchCount, setTabSwitchCount] = useState(0)
   const [hasEssay, setHasEssay] = useState(false)
   const [phase, setPhase] = useState<Phase>('main')
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null)
   const [essayImages, setEssayImages] = useState<Record<string, EssayImage[]>>({})
   const [uploading, setUploading] = useState<Record<string, string>>({}) // question_id -> thông báo tiến trình
-  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const [saveState, setSaveState] = useState<SaveState>('idle')
   const [submitting, setSubmitting] = useState(false)
+  const [submitNote, setSubmitNote] = useState<string | null>(null)
 
-  const submittedRef = useRef(false)
+  const mountedRef = useRef(true)
+  const submittingRef = useRef(false)
+  const doneRef = useRef(false) // máy chủ đã xác nhận nộp bài
+  const lockedRef = useRef(false) // hết giờ Phần I–III: không sửa đáp án được nữa
+  const autoStartedRef = useRef(false)
   const tabSwitchRef = useRef(0)
-  const answersRef = useRef<Record<string, StudentAnswer>>({})
-  const dirtyRef = useRef(false)
-  const lockedRef = useRef(false)
+  const answersRef = useRef<Answers>({})
+  const startedAtRef = useRef('')
+  const dirtyRef = useRef(false) // còn đáp án chưa gửi lên máy chủ
+  const syncingRef = useRef(false)
+  const saveStateRef = useRef<SaveState>('idle')
   const offsetRef = useRef(0) // giờ máy chủ - giờ máy học sinh
   const mainDeadlineRef = useRef<number>(0)
   const finalDeadlineRef = useRef<number>(0)
   const pickingUntilRef = useRef(0)
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const unloadingRef = useRef(false) // đang F5/đóng trang — không tính là "rời tab"
   const hasEssayRef = useRef(false)
-  const nextAutoTryRef = useRef(0) // tự nộp lỗi mạng -> thử lại sau vài giây, không báo lỗi dồn dập
 
   const serverNow = () => Date.now() + offsetRef.current
 
+  function showSave(state: SaveState) {
+    saveStateRef.current = state
+    setSaveState(state)
+  }
+
   // ---------- KHỞI TẠO ----------
   useEffect(() => {
+    let cancelled = false
+    mountedRef.current = true
+
     async function init() {
-      const { data: startErr, error: rpcErr } = await supabase.rpc('start_attempt', {
-        p_exam_id: examId,
-        p_student_id: student!.id,
-      })
-      if (rpcErr || startErr) {
-        setError(startErr || rpcErr?.message || 'Không vào được bài thi.')
+      setLoading(true)
+      setError(null)
+      pruneDrafts()
+      const onRetry = (i: Parameters<typeof retryMessage>[0]) => {
+        if (!cancelled) setLoadNote(retryMessage(i))
+      }
+
+      const entered = await enterExam(examId!, student!.id, onRetry)
+      if (cancelled) return
+      if (entered.kind === 'submitted') {
+        navigate(`/student/exams/${examId}/result`, { replace: true })
+        return
+      }
+      if (entered.kind === 'error') {
+        setError(entered)
         setLoading(false)
         return
       }
+      const { info } = entered
 
-      const [{ data: qs, error: qErr }, { data: attempt, error: aErr }] = await Promise.all([
-        supabase.rpc('get_exam_questions', { p_exam_id: examId, p_student_id: student!.id }),
-        supabase.rpc('get_my_attempt', { p_exam_id: examId, p_student_id: student!.id }).single(),
-      ])
-      const info = attempt as AttemptInfo | null
-      if (qErr || aErr || !info || !info.main_deadline) {
-        setError('Không tải được đề thi. Hãy tải lại trang. ' + (qErr?.message || aErr?.message || ''))
+      const content = await fetchExamContent(examId!, student!.id, info.content_version, onRetry)
+      if (cancelled) return
+      if (content.error || content.questions.length === 0) {
+        setError({ message: 'Không tải được đề thi. ' + (content.error?.message || ''), canRetry: true })
         setLoading(false)
         return
       }
 
       offsetRef.current = new Date(info.server_now).getTime() - Date.now()
-      mainDeadlineRef.current = new Date(info.main_deadline).getTime()
-      finalDeadlineRef.current = new Date(info.final_deadline || info.main_deadline).getTime()
+      mainDeadlineRef.current = new Date(info.main_deadline!).getTime()
+      finalDeadlineRef.current = new Date(info.final_deadline || info.main_deadline!).getTime()
       lockedRef.current = !!info.objective_locked_at
+      startedAtRef.current = info.started_at
 
-      const restored = (info.answers as Record<string, StudentAnswer>) || {}
+      // Nháp trên máy còn phần chưa gửi được -> ghép đè lên bản máy chủ (trừ khi phần trắc nghiệm đã khóa).
+      const draft = readDraft(examId!, student!.id, info.started_at)
+      const useDraft = !!draft?.dirty && !lockedRef.current
+      const restored: Answers = { ...(info.answers || {}), ...(useDraft ? draft!.answers : {}) }
       answersRef.current = restored
+      dirtyRef.current = useDraft
+      tabSwitchRef.current = draft?.tabSwitches || 0
+      setTabSwitchCount(tabSwitchRef.current)
       setAnswers(restored)
-      setQuestions((qs as Question[]) || [])
+      if (Object.keys(restored).length > 0) showSave(useDraft ? 'local' : 'synced')
+      setQuestions(content.questions)
       hasEssayRef.current = !!info.has_essay // cập nhật ngay, không chờ render (tick() chạy liền sau)
       setHasEssay(!!info.has_essay)
 
@@ -95,89 +136,118 @@ export default function StudentExamTake() {
           const list = await listEssays(examId!, student!.id)
           const map: Record<string, EssayImage[]> = {}
           for (const e of list) map[e.question_id] = e.images
-          setEssayImages(map)
+          if (!cancelled) setEssayImages(map)
         } catch (e) {
           // Không chặn làm bài; ảnh đã tải vẫn còn trên máy chủ
           console.warn('Không tải được danh sách ảnh tự luận', e)
         }
       }
+      if (cancelled) return
       setLoading(false)
-      tick()
+      tickRef.current()
     }
     init()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [examId])
-
-  // ---------- LƯU TẠM ĐÁP ÁN (chống mất bài khi mở camera làm trang tải lại) ----------
-  async function flushSave() {
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current)
-      saveTimerRef.current = null
+    return () => {
+      cancelled = true
+      mountedRef.current = false
     }
-    if (!dirtyRef.current || lockedRef.current || submittedRef.current) return
-    dirtyRef.current = false
-    setSaveState('saving')
-    const { data, error: err } = await supabase.rpc('save_attempt_progress', {
-      p_exam_id: examId,
-      p_student_id: student!.id,
-      p_answers: answersRef.current,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [examId, reloadKey])
+
+  // ---------- LƯU NHÁP: trên máy ngay lập tức, lên máy chủ định kỳ ----------
+  function saveDraft(): boolean {
+    return writeDraft(examId!, student!.id, {
+      startedAt: startedAtRef.current,
+      answers: answersRef.current,
+      dirty: dirtyRef.current,
+      tabSwitches: tabSwitchRef.current,
     })
-    if (err) {
-      // lỗi mạng -> giữ cờ "chưa lưu" và thử lại sau 5 giây
-      dirtyRef.current = true
-      setSaveState('error')
-      saveTimerRef.current = setTimeout(flushSave, 5000)
-    } else if (data === false) {
-      setSaveState('idle') // máy chủ từ chối (đã hết giờ/đã khóa) — không thử lại
-    } else setSaveState('saved')
   }
 
   function setAnswer(qid: string, value: StudentAnswer) {
-    if (lockedRef.current || submittedRef.current) return
+    if (lockedRef.current || submittingRef.current || doneRef.current) return
     const next = { ...answersRef.current, [qid]: value }
     answersRef.current = next
-    setAnswers(next)
     dirtyRef.current = true
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
-    saveTimerRef.current = setTimeout(flushSave, AUTOSAVE_DELAY_MS)
+    setAnswers(next)
+    showSave(saveDraft() ? 'local' : 'unsaved')
   }
+
+  /** Gửi đáp án lên máy chủ nếu có thay đổi. Mỗi lúc chỉ 1 lượt gửi để bản cũ không đè bản mới. */
+  async function syncAnswers() {
+    if (syncingRef.current || !dirtyRef.current || lockedRef.current || submittingRef.current || doneRef.current) return
+    syncingRef.current = true
+    const sent = answersRef.current
+    const r = await callRpc<boolean>('save_attempt_progress', { ...ids, p_answers: sent }, { retries: 0, timeoutMs: 15_000 })
+    syncingRef.current = false
+    if (submittingRef.current || doneRef.current || !mountedRef.current) return
+    if (r.error) {
+      if (saveStateRef.current !== 'unsaved') showSave('offline')
+    } else if (r.data !== false && answersRef.current === sent) {
+      dirtyRef.current = false
+      saveDraft()
+      showSave('synced')
+    }
+  }
+
+  useEffect(() => {
+    if (loading || error) return
+    let timer: ReturnType<typeof setTimeout>
+    const schedule = () => {
+      timer = setTimeout(async () => {
+        await syncAnswers()
+        schedule()
+      }, syncDelay(saveStateRef.current))
+    }
+    schedule()
+    window.addEventListener('online', syncAnswers)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('online', syncAnswers)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, error])
 
   // ---------- GIÁM SÁT RỜI TAB ----------
   useEffect(() => {
+    if (loading || error) return
     function handleVisibilityChange() {
       if (document.hidden) {
-        flushSave() // lưu ngay khi rời màn hình (mở camera, chuyển app...)
-        if (submittedRef.current || lockedRef.current) return
-        if (Date.now() < pickingUntilRef.current) return // đang chụp/chọn ảnh bài tự luận
+        syncAnswers() // gửi ngay khi rời màn hình (mở camera, chuyển app...)
+        if (submittingRef.current || doneRef.current || lockedRef.current) return
+        if (unloadingRef.current || Date.now() < pickingUntilRef.current) return // F5, hoặc đang chụp/chọn ảnh bài tự luận
         tabSwitchRef.current += 1
         setTabSwitchCount(tabSwitchRef.current)
-        supabase.rpc('report_tab_switch', {
-          p_exam_id: examId,
-          p_student_id: student!.id,
-          p_count: tabSwitchRef.current,
-        })
+        saveDraft()
+        callRpc('report_tab_switch', { ...ids, p_count: tabSwitchRef.current }, { retries: 0 })
       } else if (pickingUntilRef.current) {
         setTimeout(() => {
           pickingUntilRef.current = 0
         }, 1500)
       }
     }
+    function handlePageHide() {
+      unloadingRef.current = true
+      syncAnswers()
+    }
+    function handlePageShow() {
+      unloadingRef.current = false
+    }
     document.addEventListener('visibilitychange', handleVisibilityChange)
-    window.addEventListener('pagehide', flushSave)
+    window.addEventListener('pagehide', handlePageHide)
+    window.addEventListener('pageshow', handlePageShow)
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange)
-      window.removeEventListener('pagehide', flushSave)
+      window.removeEventListener('pagehide', handlePageHide)
+      window.removeEventListener('pageshow', handlePageShow)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [examId])
+  }, [examId, loading, error])
 
   // ---------- ĐỒNG HỒ ----------
   const tickRef = useRef<() => void>(() => undefined)
-  function tick() {
-    tickRef.current()
-  }
   tickRef.current = () => {
-    if (submittedRef.current || !mainDeadlineRef.current) return
+    if (doneRef.current || !mainDeadlineRef.current) return
     const now = serverNow()
     if (!lockedRef.current && now < mainDeadlineRef.current) {
       setPhase('main')
@@ -191,8 +261,13 @@ export default function StudentExamTake() {
       setSecondsLeft(Math.max(0, Math.ceil((finalDeadlineRef.current - now) / 1000)))
       return
     }
+    lockedRef.current = true
+    setPhase('ended')
     setSecondsLeft(0)
-    if (Date.now() >= nextAutoTryRef.current) handleSubmit(true)
+    if (!autoStartedRef.current) {
+      autoStartedRef.current = true
+      autoSubmit()
+    }
   }
 
   useEffect(() => {
@@ -201,20 +276,30 @@ export default function StudentExamTake() {
     return () => clearInterval(t)
   }, [loading, error])
 
+  /** Hết giờ Phần I–III (đề có tự luận): khóa trên máy ngay, rồi gửi lên máy chủ cho tới khi được xác nhận. */
   async function lockObjective() {
     lockedRef.current = true
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
-    await supabase.rpc('lock_objective_answers', {
-      p_exam_id: examId,
-      p_student_id: student!.id,
-      p_answers: answersRef.current,
-      p_tab_switch_count: tabSwitchRef.current,
-    })
+    await sleep(Math.random() * SUBMIT_JITTER_MS)
+    while (mountedRef.current && !submittingRef.current && !doneRef.current) {
+      const r = await callRpc('lock_objective_answers', {
+        ...ids,
+        p_answers: answersRef.current,
+        p_tab_switch_count: tabSwitchRef.current,
+      })
+      if (!r.error || !r.error.transient) {
+        if (!r.error) {
+          dirtyRef.current = false
+          saveDraft()
+        }
+        return
+      }
+      await sleep(5000 + Math.random() * 10_000)
+    }
   }
 
   // ---------- TẢI ẢNH BÀI TỰ LUẬN ----------
   async function handleFiles(qid: string, files: FileList | null) {
-    if (!files || files.length === 0 || submittedRef.current) return
+    if (!files || files.length === 0 || submittingRef.current || doneRef.current) return
     const current = essayImages[qid] || []
     const slots = MAX_ESSAY_IMAGES - current.length
     if (slots <= 0) {
@@ -253,55 +338,88 @@ export default function StudentExamTake() {
   }
 
   // ---------- NỘP BÀI ----------
-  async function handleSubmit(auto = false) {
-    if (submittedRef.current) return
-    if (!auto) {
-      if (Object.keys(uploading).length > 0) {
-        alert('Đang tải ảnh lên, vui lòng đợi tải xong rồi nộp bài.')
-        return
-      }
-      const essayQs = questions.filter((q) => q.part === 'essay')
-      const missing = essayQs.filter((q) => !(essayImages[q.id] || []).length).length
+  /**
+   * QUAN TRỌNG: điểm Phần I–III được tính TẠI SERVER (hàm submit_attempt) bằng đáp án thật;
+   * Phần IV do AI chấm sau khi nộp (trang kết quả) rồi tự cộng vào tổng điểm.
+   * Gọi lại nhiều lần vẫn an toàn: máy chủ chỉ nhận lần nộp đầu tiên, các lần sau trả lại điểm đã chấm.
+   */
+  async function submit(): Promise<SubmitOutcome> {
+    if (doneRef.current) return 'done'
+    if (submittingRef.current) return 'busy'
+    submittingRef.current = true
+    setSubmitting(true)
+    setSubmitNote('Đang nộp bài... Vui lòng không đóng trang.')
+    const r = await callRpc<number>(
+      'submit_attempt',
+      { ...ids, p_answers: answersRef.current, p_tab_switch_count: tabSwitchRef.current },
+      { onRetry: (i) => setSubmitNote(retryMessage(i) + ' Bài làm vẫn được giữ trên máy, đừng đóng trang.') },
+    )
+    if (r.error) {
+      submittingRef.current = false
+      setSubmitting(false)
+      setSubmitNote(
+        r.error.transient
+          ? 'Chưa nộp được bài: ' + r.error.message + ' Bài làm vẫn được giữ trên máy — bấm "Nộp bài" để thử lại.'
+          : 'Nộp bài thất bại: ' + r.error.message + ' Hãy chụp màn hình này và báo ngay cho giáo viên.',
+      )
+      return r.error.transient ? 'retry' : 'rejected'
+    }
+    doneRef.current = true
+    if (dirtyRef.current && !hasEssayRef.current && serverNow() > mainDeadlineRef.current + LATE_LIMIT_MS) {
+      // Máy chủ chỉ chấm phần đã nhận trước hạn -> giữ nháp trên máy để cô đối chiếu khi cần.
+      alert(
+        'Bài được nộp quá 5 phút sau khi hết giờ nên máy chủ chấm theo đáp án đã gửi lên trước đó. ' +
+          'Các đáp án chưa gửi được vẫn còn trong máy này — hãy báo giáo viên.',
+      )
+    } else clearDraft(examId!, student!.id)
+    if (mountedRef.current) navigate(`/student/exams/${examId}/result`)
+    return 'done'
+  }
+
+  /** Hết giờ: chờ ngẫu nhiên 0–5 giây rồi nộp; vẫn lỗi thì tiếp tục thử theo từng đợt khi trang còn mở. */
+  async function autoSubmit() {
+    setSubmitNote('Hết giờ — hệ thống đang tự nộp bài. Vui lòng không đóng trang.')
+    await sleep(Math.random() * SUBMIT_JITTER_MS)
+    for (;;) {
+      const outcome = await submit()
+      if (outcome === 'done' || outcome === 'rejected' || !mountedRef.current) return
+      await sleep(outcome === 'busy' ? 2000 : 10_000 + Math.random() * 10_000)
+    }
+  }
+
+  function handleSubmitClick() {
+    if (submittingRef.current || doneRef.current) return
+    if (Object.keys(uploading).length > 0) {
+      alert('Đang tải ảnh lên, vui lòng đợi tải xong rồi nộp bài.')
+      return
+    }
+    if (phase !== 'ended') {
+      const missing = questions.filter((q) => q.part === 'essay' && !(essayImages[q.id] || []).length).length
       const msg =
         (missing > 0 ? `Còn ${missing} câu tự luận CHƯA tải ảnh bài làm (sẽ bị 0 điểm).\n` : '') +
         'Bạn chắc chắn muốn nộp bài? Sau khi nộp không sửa được nữa.'
       if (!window.confirm(msg)) return
     }
-    submittedRef.current = true
-    setSubmitting(true)
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
-    // QUAN TRỌNG: điểm Phần I–III được tính TẠI SERVER (hàm submit_attempt) bằng đáp án thật;
-    // Phần IV do AI chấm sau khi nộp (trang kết quả) rồi tự cộng vào tổng điểm.
-    const { error: submitErr } = await supabase.rpc('submit_attempt', {
-      p_exam_id: examId,
-      p_student_id: student!.id,
-      p_answers: answersRef.current,
-      p_tab_switch_count: tabSwitchRef.current,
-    })
-    if (submitErr) {
-      submittedRef.current = false
-      setSubmitting(false)
-      if (auto) {
-        nextAutoTryRef.current = Date.now() + 5000
-        setSaveState('error')
-        return
-      }
-      alert(
-        'Nộp bài thất bại: ' +
-          submitErr.message +
-          '\nVui lòng bấm "Nộp bài" lại (đáp án đã được lưu tạm). Nếu vẫn lỗi, báo ngay cho giáo viên.',
-      )
-      return
-    }
-    navigate(`/student/exams/${examId}/result`)
+    submit()
   }
 
-  if (loading) return <div className="container">Đang tải đề thi...</div>
+  if (loading) return <div className="container">{loadNote || 'Đang tải đề thi...'}</div>
   if (error)
     return (
       <div className="container">
         <div className="card">
-          <p style={{ color: 'var(--danger)' }}>{error}</p>
+          <p style={{ color: 'var(--danger)' }}>{error.message}</p>
+          {error.canRetry && (
+            <button
+              className="btn"
+              onClick={() => {
+                setLoadNote(null)
+                setReloadKey((k) => k + 1)
+              }}
+            >
+              Thử lại
+            </button>
+          )}
         </div>
       </div>
     )
@@ -312,7 +430,7 @@ export default function StudentExamTake() {
   const ss = s % 60
   const clock = `${hh > 0 ? hh + ':' : ''}${mm.toString().padStart(2, '0')}:${ss.toString().padStart(2, '0')}`
   const isUrgent = phase === 'grace' ? s < 120 : s < 300
-  const locked = phase === 'grace'
+  const locked = phase !== 'main' || submitting
 
   function renderObjective(q: Question, label: string) {
     return (
@@ -484,21 +602,17 @@ export default function StudentExamTake() {
     <div className="container">
       <div className="card" style={{ position: 'sticky', top: 0, zIndex: 5 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-          <b>{phase === 'grace' ? 'Thời gian tải ảnh bài tự luận' : 'Đang làm bài'}</b>
+          <b>{phase === 'grace' ? 'Thời gian tải ảnh bài tự luận' : phase === 'ended' ? 'Hết giờ làm bài' : 'Đang làm bài'}</b>
           <span className={`timer ${isUrgent ? 'urgent' : ''}`}>⏱ {clock}</span>
         </div>
         {phase === 'main' && saveState !== 'idle' && (
-          <p style={{ fontSize: 12, margin: '4px 0 0', color: saveState === 'error' ? 'var(--danger)' : 'var(--muted)' }}>
-            {saveState === 'saving'
-              ? 'Đang lưu tạm bài làm...'
-              : saveState === 'saved'
-              ? '✓ Đã lưu tạm bài làm'
-              : '⚠ Chưa lưu tạm được (kiểm tra mạng) — bài vẫn nộp bình thường khi bấm Nộp bài'}
+          <p style={{ fontSize: 12, margin: '4px 0 0', color: saveState === 'unsaved' ? 'var(--danger)' : 'var(--muted)' }}>
+            {SAVE_TEXT[saveState]}
           </p>
         )}
-        {secondsLeft === 0 && (
-          <p style={{ fontSize: 13, margin: '6px 0 0', color: 'var(--danger)' }}>
-            ⏳ Hết giờ — hệ thống đang tự nộp bài (nếu mất mạng sẽ tự thử lại, đừng đóng trang).
+        {submitNote && (
+          <p role="status" style={{ fontSize: 13, margin: '6px 0 0', color: 'var(--danger)' }}>
+            ⏳ {submitNote}
           </p>
         )}
         {phase === 'grace' && (
@@ -526,7 +640,7 @@ export default function StudentExamTake() {
           ))
         : questions.map((q, idx) => renderObjective(q, `Câu ${idx + 1}`))}
 
-      <button className="btn" onClick={() => handleSubmit(false)} disabled={submitting}>
+      <button className="btn" onClick={handleSubmitClick} disabled={submitting}>
         {submitting ? 'Đang nộp bài...' : 'Nộp bài'}
       </button>
     </div>

@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react'
 import { supabase } from '../lib/supabaseClient'
 import { StudentSession, TeacherSession } from '../types'
+import { callRpc } from '../utils/net'
 
 interface AuthState {
   teacher: TeacherSession | null
@@ -52,11 +53,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   async function loginStudent(classCode: string, studentCode: string, password: string) {
-    const { data, error } = await supabase.rpc('student_login', {
-      p_class_code: classCode,
-      p_student_code: studentCode,
-      p_password: password,
-    })
+    const { data, error } = await callRpc<{ student_id: string; class_id: string; full_name: string }[]>(
+      'student_login',
+      { p_class_code: classCode, p_student_code: studentCode, p_password: password },
+      { retries: 3 },
+    )
     if (error) return error.message
     if (!data || data.length === 0) return 'Sai mã lớp, mã học sinh hoặc mật khẩu.'
 

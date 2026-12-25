@@ -1,28 +1,23 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import { EssayAnswerView, Question, ScoringMethod, StudentAnswer, MCQOption, TrueFalseOption } from '../types'
 import { normalizeMcqKey, scoreQuestion } from '../utils/scoring'
-import { downloadPdfFromUrl, generateExamPdf } from '../utils/examPdf'
-import { fetchExamFiles } from '../utils/examFilesApi'
+import { downloadPdfFromUrl } from '../utils/fileDownload'
 import ExamFileButtons from '../components/ExamFileButtons'
 import MathRenderer from '../components/MathRenderer'
 import SimilarPracticeWidget from '../components/SimilarPracticeWidget'
 import EssayFeedbackView, { EssayImages } from '../components/EssayFeedbackView'
 import { PART_TITLES, groupByPart, hasEssay as examHasEssay, round2 } from '../utils/examParts'
 import { essayEffectiveScore, gradePending, listEssays } from '../utils/essayApi'
+import { AttemptView, fetchAttempt, fetchExamResult, fetchReviewQuestions } from '../utils/examSession'
+import { retryMessage, sleep } from '../utils/net'
 
-interface AttemptView {
-  status: string
-  answers: Record<string, StudentAnswer> | null
-  score: number | null
-  objective_score: number | null
-  essay_score: number | null
-}
+const MAX_POLLS = 12
+const GRADE_ROUNDS = 2
 
-const POLL_MS = 8000
-const MAX_POLLS = 20
+/** Hỏi lại kết quả AI: 8s, 12s, 18s... tối đa 30s, lệch ngẫu nhiên để cả lớp không hỏi cùng lúc. */
+const pollDelay = (n: number) => Math.min(30_000, 8000 * 1.5 ** n) * (0.8 + Math.random() * 0.4)
 
 export default function StudentResult() {
   const { examId } = useParams()
@@ -33,92 +28,124 @@ export default function StudentResult() {
   const [essays, setEssays] = useState<EssayAnswerView[]>([])
   const [gradingNote, setGradingNote] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const [loadNote, setLoadNote] = useState<string | null>(null)
+  const [loadErr, setLoadErr] = useState<string | null>(null)
+  const [review, setReview] = useState<'none' | 'loading' | 'ok' | 'error'>('none') // phần xem lại từng câu
+  const [reloadKey, setReloadKey] = useState(0)
   // File đính kèm: máy chủ chỉ trả URL khi học sinh ĐÃ nộp bài (RPC get_exam_files)
   const [files, setFiles] = useState<{ source: string | null; solution: string | null }>({ source: null, solution: null })
   const [serverSubmitted, setServerSubmitted] = useState(false)
   const [filesErr, setFilesErr] = useState<string | null>(null)
   const [examTitle, setExamTitle] = useState('')
   const [genBusy, setGenBusy] = useState<string | null>(null)
-  const gradingStarted = useRef(false)
-  const polls = useRef(0)
-
-  async function loadAttempt() {
-    const { data } = await supabase.rpc('get_my_attempt', { p_exam_id: examId, p_student_id: student!.id }).single()
-    setAttempt((data as AttemptView) || null)
-  }
-
-  async function loadEssays(): Promise<EssayAnswerView[]> {
-    try {
-      const list = await listEssays(examId!, student!.id)
-      setEssays(list)
-      return list
-    } catch (e) {
-      setGradingNote('Không tải được kết quả tự luận: ' + (e as Error).message)
-      return []
-    }
-  }
 
   useEffect(() => {
     let cancelled = false
-    let pollTimer: ReturnType<typeof setTimeout> | null = null
+    const sid = student!.id
 
-    async function poll() {
-      if (cancelled) return
-      const list = await loadEssays()
-      await loadAttempt()
-      const waiting = list.some((e) => e.status === 'grading' || e.status === 'pending')
-      if (waiting && polls.current++ < MAX_POLLS) pollTimer = setTimeout(poll, POLL_MS)
-      else if (!waiting) setGradingNote(null)
+    async function loadEssays(): Promise<EssayAnswerView[]> {
+      try {
+        const list = await listEssays(examId!, sid)
+        if (!cancelled) setEssays(list)
+        return list
+      } catch (e) {
+        if (!cancelled) setGradingNote('Không tải được kết quả tự luận: ' + (e as Error).message)
+        return []
+      }
+    }
+
+    async function refreshScore() {
+      const a = await fetchAttempt(examId!, sid)
+      if (a && !cancelled) setAttempt(a)
+    }
+
+    /** Nhờ AI chấm các câu còn chờ/lỗi. Giãn ngẫu nhiên vì cả lớp thường nộp cùng lúc, AI miễn phí có hạn mức mỗi phút. */
+    async function gradeEssays(first: EssayAnswerView[]) {
+      let list = first
+      for (let round = 0; round < GRADE_ROUNDS; round++) {
+        const todo = list.filter((e) => e.status === 'pending' || e.status === 'error')
+        if (todo.length === 0) return
+        setGradingNote(`🤖 AI đang chấm ${todo.length} câu tự luận... (có thể mất 1–2 phút, đừng đóng trang)`)
+        await sleep(round === 0 ? Math.random() * 15_000 : 30_000 + Math.random() * 30_000)
+        if (cancelled) return
+        const r = await gradePending(
+          todo.map((e) => ({ examId: examId!, studentId: sid, questionId: e.question_id })),
+          { concurrency: 1 },
+        )
+        if (cancelled) return
+        list = await loadEssays()
+        await refreshScore()
+        if (cancelled) return
+        if (r.failed === 0) return setGradingNote(null)
+        setGradingNote(
+          `AI chưa chấm xong ${r.failed} câu (có thể đang quá tải). Hệ thống sẽ chấm lại — bạn quay lại trang này sau ít phút, hoặc giáo viên sẽ chấm.`,
+        )
+      }
+    }
+
+    /** Có câu đang được chấm ở nơi khác (VD mở 2 tab) -> chờ kết quả, thưa dần. */
+    async function pollEssays(first: EssayAnswerView[]) {
+      let list = first
+      const waiting = () => list.some((e) => e.status === 'grading')
+      if (!waiting()) return
+      for (let n = 0; n < MAX_POLLS && waiting(); n++) {
+        await sleep(pollDelay(n))
+        if (cancelled) return
+        list = await loadEssays()
+      }
+      await refreshScore()
     }
 
     async function load() {
-      const [{ data: examInfo }, { data: qs }] = await Promise.all([
-        supabase.rpc('get_exam_info', { p_exam_id: examId }).single(),
-        supabase.rpc('get_exam_questions', { p_exam_id: examId, p_student_id: student!.id }),
-      ])
-      await loadAttempt()
-      // File đề + lời giải: máy chủ chỉ trả URL khi học sinh ĐÃ nộp bài; chưa nộp -> null.
-      const f = await fetchExamFiles(examId!, student!.id)
-      setServerSubmitted(f.submitted)
-      setFiles(f.files)
-      setFilesErr(f.error ? 'Chưa lấy được file đính kèm (' + f.error + ').' : null)
-      setExamTitle(((examInfo as { title?: string } | null)?.title) || 'de-thi')
-      const qList = (qs as Question[]) || []
-      setScoringMethod(((examInfo as { scoring_method?: ScoringMethod } | null)?.scoring_method) || 'ministry_partial')
-      setQuestions(qList)
+      setLoading(true)
+      setLoadErr(null)
+      setReview('none')
+      const { result, error } = await fetchExamResult(examId!, sid, (i) => !cancelled && setLoadNote(retryMessage(i)))
+      if (cancelled) return
       setLoading(false)
+      if (!result) return setLoadErr(error?.message || 'Không tải được kết quả.')
 
-      if (!examHasEssay(qList)) return
+      // Hiện điểm ngay; đề + lời giải (nặng hơn) tải sau.
+      setAttempt(result.attempt)
+      setScoringMethod(result.scoringMethod)
+      setExamTitle(result.title)
+      setServerSubmitted(result.submitted)
+      setFiles(result.files)
+      setFilesErr(result.filesError ? 'Chưa lấy được file đính kèm (' + result.filesError + ').' : null)
+      if (result.attempt?.status !== 'submitted') return
+
+      setReview('loading')
+      const r = await fetchReviewQuestions(examId!, sid, result.version)
+      if (cancelled) return
+      if (r.error) return setReview('error')
+      setQuestions(r.questions)
+      setReview('ok')
+
+      if (!examHasEssay(r.questions)) return
       const list = await loadEssays()
       if (cancelled) return
-
-      // Bài tự luận chưa chấm (vừa nộp) hoặc chấm lỗi -> nhờ AI chấm ngay
-      const todo = list.filter((e) => e.status === 'pending' || e.status === 'error')
-      if (todo.length > 0 && !gradingStarted.current) {
-        gradingStarted.current = true
-        setGradingNote(`🤖 AI đang chấm ${todo.length} câu tự luận... (thường mất 10–60 giây, đừng đóng trang)`)
-        const r = await gradePending(
-          todo.map((e) => ({ examId: examId!, studentId: student!.id, questionId: e.question_id })),
-          { concurrency: 2 },
-        )
-        if (cancelled) return
-        setGradingNote(
-          r.failed > 0
-            ? `AI chưa chấm xong ${r.failed} câu (có thể đang quá tải). Hệ thống sẽ chấm lại — bạn quay lại trang này sau ít phút, hoặc giáo viên sẽ chấm.`
-            : null,
-        )
-      }
-      await poll()
+      await gradeEssays(list)
+      if (cancelled) return
+      await pollEssays(await loadEssays())
     }
     load()
     return () => {
       cancelled = true
-      if (pollTimer) clearTimeout(pollTimer)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [examId, student])
+  }, [examId, student, reloadKey])
 
-  if (loading) return <div className="container">Đang tải...</div>
+  if (loading) return <div className="container">{loadNote || 'Đang tải...'}</div>
+  if (loadErr)
+    return (
+      <div className="container">
+        <div className="card">
+          <p style={{ color: 'var(--danger)' }}>{loadErr}</p>
+          <button className="btn" onClick={() => setReloadKey((k) => k + 1)}>
+            Thử lại
+          </button>
+        </div>
+      </div>
+    )
 
   const answers = (attempt?.answers as Record<string, StudentAnswer>) || {}
   const essayExam = examHasEssay(questions)
@@ -277,6 +304,7 @@ export default function StudentResult() {
                         // Đề cũ chưa có file: dựng PDF ngay trên máy học sinh từ câu hỏi đã hiển thị
                         setGenBusy('⏳ Đang tạo PDF...')
                         try {
+                          const { generateExamPdf } = await import('../utils/examPdf')
                           const blob = await generateExamPdf(examTitle, questions, {
                             onProgress: (m) => setGenBusy('⏳ ' + m),
                           })
@@ -301,6 +329,16 @@ export default function StudentResult() {
           </button>
         </div>
       </div>
+
+      {review === 'loading' && <div className="card">Đang tải bài làm và lời giải chi tiết...</div>}
+      {review === 'error' && (
+        <div className="card">
+          <p>Chưa tải được phần xem lại bài làm và lời giải (điểm ở trên vẫn đúng).</p>
+          <button className="btn" onClick={() => setReloadKey((k) => k + 1)}>
+            Thử lại
+          </button>
+        </div>
+      )}
 
       {essayExam
         ? groupByPart(questions).map((g) => (

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { downloadPdfFromUrl, fileExt } from '../utils/examPdf'
+import { downloadPdfFromUrl, fileExt } from '../utils/fileDownload'
 
 interface Props {
   title: string

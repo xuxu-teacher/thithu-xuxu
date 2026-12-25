@@ -1,21 +1,29 @@
 import { supabase } from '../lib/supabaseClient'
 import { EssayAnswerView } from '../types'
+import { backoffDelay, isTransientStatus, sleep } from './net'
+
+const REQUEST_TIMEOUT_MS = 75_000 // hàm trên Vercel chạy tối đa 60 giây
 
 /**
  * Gọi API máy chủ /api/essay (Phần IV tự luận: tải ảnh bài làm, AI chấm).
  * Giáo viên đang đăng nhập thì tự gửi kèm access token để máy chủ xác nhận quyền.
+ * `retries` chỉ dùng cho thao tác đọc: tải ảnh lên mà tự gọi lại có thể bị trùng ảnh.
  */
-async function call<T>(body: Record<string, unknown>): Promise<T> {
+async function call<T>(body: Record<string, unknown>, retries = 0): Promise<T> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   const { data } = await supabase.auth.getSession()
   if (data.session?.access_token) headers.Authorization = `Bearer ${data.session.access_token}`
 
-  let r: Response
-  try {
-    r = await fetch('/api/essay', { method: 'POST', headers, body: JSON.stringify(body) })
-  } catch {
-    throw new Error('Mất kết nối mạng — kiểm tra Wi-Fi/4G rồi thử lại.')
+  let r: Response | null = null
+  for (let attempt = 1; ; attempt++) {
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS)
+    r = await fetch('/api/essay', { method: 'POST', headers, body: JSON.stringify(body), signal: ctrl.signal }).catch(() => null)
+    clearTimeout(timer)
+    if (!isTransientStatus(r?.status ?? 0) || attempt > retries) break
+    await sleep(backoffDelay(attempt))
   }
+  if (!r) throw new Error('Mất kết nối mạng — kiểm tra Wi-Fi/4G rồi thử lại.')
   const json = await r.json().catch(() => null)
   if (!r.ok) throw new Error(json?.error || `Lỗi máy chủ (HTTP ${r.status}).`)
   return json as T
@@ -83,7 +91,7 @@ export function removeEssayImage(examId: string, studentId: string, questionId: 
 
 /** studentId bỏ trống = toàn bộ bài của đề (chỉ giáo viên). */
 export async function listEssays(examId: string, studentId?: string): Promise<EssayAnswerView[]> {
-  const r = await call<{ essays: EssayAnswerView[] }>({ action: 'list', exam_id: examId, student_id: studentId || null })
+  const r = await call<{ essays: EssayAnswerView[] }>({ action: 'list', exam_id: examId, student_id: studentId || null }, 3)
   return r.essays || []
 }
 

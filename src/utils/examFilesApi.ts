@@ -1,13 +1,9 @@
 import { supabase } from '../lib/supabaseClient'
+import { isMissingFunction } from './net'
 
 export interface ExamFileUrls {
   source: string | null
   solution: string | null
-}
-
-/** PostgREST: hàm chưa được tạo trong cơ sở dữ liệu (chưa chạy schema_exam_files.sql). */
-function isMissingFunction(err: { code?: string; message?: string }) {
-  return err.code === 'PGRST202' || /could not find the function/i.test(err.message || '')
 }
 
 /**

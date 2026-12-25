@@ -16,6 +16,38 @@ declare global {
   }
 }
 
+/**
+ * Gộp mọi công thức chờ vẽ vào MỘT lượt typeset và chạy nối tiếp: một đề có gần 100 ô chứa công
+ * thức, gọi riêng từng ô làm điện thoại yếu bị đơ khi mở đề.
+ */
+const pending = new Set<HTMLElement>()
+let flushTimer: number | null = null
+let chain: Promise<void> = Promise.resolve()
+
+function queueTypeset(el: HTMLElement) {
+  pending.add(el)
+  if (flushTimer === null) flushTimer = window.setTimeout(flushTypeset, 10)
+}
+
+function flushTypeset() {
+  flushTimer = null
+  const batch = [...pending]
+  pending.clear()
+  chain = chain.then(async () => {
+    const mj = window.MathJax
+    const els = batch.filter((el) => el.isConnected)
+    if (!mj?.typesetPromise || els.length === 0) return // MathJax chưa nạp xong: khi nạp nó tự vẽ cả trang
+    try {
+      mj.typesetClear?.(els)
+      await mj.typesetPromise(els)
+    } catch (err) {
+      console.error('[MathRenderer] Lỗi khi render công thức:', err)
+      // Một ô lỗi không được làm hỏng các ô còn lại -> vẽ lại từng ô
+      for (const el of els) await mj.typesetPromise([el]).catch(() => undefined)
+    }
+  })
+}
+
 interface Props {
   html: string
   className?: string
@@ -61,14 +93,7 @@ function MathRenderer({ html, className = '', block = false }: Props) {
       console.log('%c[MJX_DEBUG] mã gốc:', 'color:#ffd400;font-weight:bold', html)
     }
 
-    const timer = window.setTimeout(() => {
-      if (!ref.current || !window.MathJax?.typesetPromise) return
-      window.MathJax.typesetClear?.([ref.current])
-      window.MathJax.typesetPromise([ref.current]).catch((err) =>
-        console.error('[MathRenderer] Lỗi khi render công thức:', err)
-      )
-    }, 10)
-    return () => window.clearTimeout(timer)
+    queueTypeset(ref.current)
   }, [html])
 
   const Tag = block ? 'div' : 'span'

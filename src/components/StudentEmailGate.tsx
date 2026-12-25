@@ -1,6 +1,24 @@
 import { FormEvent, ReactNode, useEffect, useState } from 'react'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
+import { callRpc } from '../utils/net'
+
+/** Đã có Gmail thì không hỏi lại máy chủ nữa trong phiên làm việc này. */
+const okKey = (studentId: string) => `email_ok:${studentId}`
+function rememberOk(studentId: string) {
+  try {
+    sessionStorage.setItem(okKey(studentId), '1')
+  } catch {
+    /* bỏ qua */
+  }
+}
+function isKnownOk(studentId?: string): boolean {
+  try {
+    return !!studentId && sessionStorage.getItem(okKey(studentId)) === '1'
+  } catch {
+    return false
+  }
+}
 
 const GMAIL_RE = /^[a-z0-9._+-]+@gmail\.com$/i
 
@@ -11,19 +29,23 @@ const GMAIL_RE = /^[a-z0-9._+-]+@gmail\.com$/i
  */
 export default function StudentEmailGate({ children }: { children: ReactNode }) {
   const { student, logoutStudent } = useAuth()
-  const [state, setState] = useState<'loading' | 'need' | 'ok'>('loading')
+  const [state, setState] = useState<'loading' | 'need' | 'ok'>(() => (isKnownOk(student?.id) ? 'ok' : 'loading'))
   const [email, setEmail] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     if (!student) return
+    if (isKnownOk(student.id)) return setState('ok')
     let alive = true
     setState('loading')
-    supabase.rpc('get_my_email', { p_student_id: student.id }).then(({ data, error: e }) => {
+    // Quá 6 giây hoặc lỗi -> cho vào luôn, không để học sinh kẹt trước giờ thi.
+    callRpc<string | null>('get_my_email', { p_student_id: student.id }, { retries: 0, timeoutMs: 6000 }).then((r) => {
       if (!alive) return
-      if (e) return setState('ok') // chưa cài đặt phía máy chủ -> không chặn
-      setState(typeof data === 'string' && data.trim() ? 'ok' : 'need')
+      if (r.error) return setState('ok')
+      if (!r.data?.trim()) return setState('need')
+      rememberOk(student.id)
+      setState('ok')
     })
     return () => {
       alive = false
@@ -40,6 +62,7 @@ export default function StudentEmailGate({ children }: { children: ReactNode }) 
     const { error: e } = await supabase.rpc('set_my_email', { p_student_id: student.id, p_email: v })
     setSaving(false)
     if (e) return setError(e.message)
+    rememberOk(student.id)
     setState('ok')
   }
 

@@ -248,6 +248,12 @@ async function getAttempt(examId: string, studentId: string): Promise<AttemptRow
   return rows?.[0] || null
 }
 
+/** Kiểm tra câu tự luận thuộc đề — không kéo nội dung đề (có ảnh) khi chỉ cần xác nhận. */
+async function assertEssayQuestion(examId: string, questionId: string) {
+  const rows = await sb<{ part: string }[]>(`questions?id=eq.${questionId}&exam_id=eq.${examId}&select=part`)
+  if (rows?.[0]?.part !== 'essay') throw new HttpError(404, 'Không tìm thấy câu tự luận này trong đề.')
+}
+
 async function getEssayQuestion(examId: string, questionId: string): Promise<QuestionRow> {
   const rows = await sb<QuestionRow[]>(
     `questions?id=eq.${questionId}&exam_id=eq.${examId}&select=id,exam_id,order_index,part,content_html,explanation_html,points`,
@@ -598,10 +604,12 @@ async function actionUpload(body: Record<string, unknown>) {
   const questionId = uuidParam(body.question_id, 'question_id')
   if (typeof body.image !== 'string' || body.image.length < 100) throw new HttpError(400, 'Thiếu dữ liệu ảnh.')
 
-  const exam = await getExam(examId)
+  const [exam, att] = await Promise.all([
+    getExam(examId),
+    getAttempt(examId, studentId),
+    assertEssayQuestion(examId, questionId),
+  ])
   await assertStudentInClass(studentId, exam.class_id)
-  await getEssayQuestion(examId, questionId)
-  const att = await getAttempt(examId, studentId)
   if (!att || att.status !== 'in_progress' || !att.started_at)
     throw new HttpError(403, 'Bài thi không ở trạng thái đang làm — không tải thêm ảnh được.')
   if (Date.now() > uploadDeadline(exam, att.started_at) + DEADLINE_SLACK_MS)
@@ -656,6 +664,9 @@ async function actionRemove(body: Record<string, unknown>) {
   return { removed }
 }
 
+const ESSAY_VIEW_COLUMNS =
+  'id,exam_id,question_id,student_id,image_paths,status,ai_score,ai_feedback,needs_review,error_message,grading_started_at,teacher_score,teacher_comment,graded_at'
+
 async function actionList(body: Record<string, unknown>, auth: string | undefined) {
   const examId = uuidParam(body.exam_id, 'exam_id')
   const exam = await getExam(examId)
@@ -670,7 +681,7 @@ async function actionList(body: Record<string, unknown>, auth: string | undefine
     throw new HttpError(403, 'Chỉ giáo viên của đề mới xem được toàn bộ bài làm.')
   }
 
-  const rows = await sb<EssayRow[]>(`essay_answers?${filter}&select=*&order=student_id,question_id`)
+  const rows = await sb<EssayRow[]>(`essay_answers?${filter}&select=${ESSAY_VIEW_COLUMNS}&order=student_id,question_id`)
   const allPaths = rows.flatMap((r) => r.image_paths || [])
   const signed = await signUrls(allPaths)
   const now = Date.now()

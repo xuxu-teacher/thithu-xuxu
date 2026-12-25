@@ -1,29 +1,8 @@
 import { ReactNode, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
-import { fetchSubmittedExamFiles } from '../utils/examFilesApi'
+import { HomeExam, HomeProgress, PublicInfo, fetchStudentHome } from '../utils/studentHome'
 import ExamFileButtons from '../components/ExamFileButtons'
-
-interface Row {
-  exam_id: string
-  title: string
-  wave_number: number
-  duration_minutes: number
-  open_at: string
-  close_at: string
-  attempt_status: string
-  eligible: boolean
-}
-
-interface ProgressRow {
-  exam_id: string
-  title: string
-  wave_number: number
-  score: number
-  max_points: number
-  submitted_at: string
-}
 
 function stabilityLabel(stdDev: number): { text: string; cls: string } {
   if (stdDev <= 0.5) return { text: 'Rất ổn định', cls: 'correct' }
@@ -33,37 +12,40 @@ function stabilityLabel(stdDev: number): { text: string; cls: string } {
 
 export default function StudentDashboard() {
   const { student } = useAuth()
-  const [rows, setRows] = useState<Row[]>([])
-  const [progress, setProgress] = useState<ProgressRow[]>([])
+  const [rows, setRows] = useState<HomeExam[]>([])
+  const [progress, setProgress] = useState<HomeProgress[]>([])
   const [tuitionPaid, setTuitionPaid] = useState<boolean | null>(null)
   // File đính kèm của các đề ĐÃ nộp (máy chủ lọc; đề cũ chưa có file vẫn có mặt với URL = null)
   const [filesByExam, setFilesByExam] = useState<Record<string, { source: string | null; solution: string | null }>>({})
   const [filesErr, setFilesErr] = useState<string | null>(null)
-  const [publicInfo, setPublicInfo] = useState<{ tuition_fee: string | null; schedule_info: string | null; study_duration: string | null } | null>(null)
+  const [loadErr, setLoadErr] = useState<string | null>(null)
+  const [publicInfo, setPublicInfo] = useState<PublicInfo | null>(null)
+
+  const [state, setState] = useState<'loading' | 'ok' | 'error'>('loading')
+  const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
-    async function load() {
-      const { data } = await supabase.rpc('list_exams_for_student', {
-        p_class_id: student!.class_id,
-        p_student_id: student!.id,
-      })
-      setRows((data as Row[]) || [])
-
-      const fl = await fetchSubmittedExamFiles(student!.id)
-      setFilesErr(fl.error ? 'Chưa lấy được file đính kèm (' + fl.error + ').' : null)
-      setFilesByExam(fl.map)
-
-      const { data: prog } = await supabase.rpc('get_student_progress', { p_student_id: student!.id })
-      setProgress((prog as ProgressRow[]) || [])
-
-      const { data: me } = await supabase.rpc('get_my_tuition_status', { p_student_id: student!.id })
-      setTuitionPaid(me ?? null)
-
-      const { data: info } = await supabase.rpc('get_class_public_info', { p_class_id: student!.class_id })
-      setPublicInfo(info?.[0] ?? null)
+    let alive = true
+    setState('loading')
+    fetchStudentHome(student!.id, student!.class_id).then(({ home, error }) => {
+      if (!alive) return
+      if (!home) {
+        setLoadErr(error)
+        setState('error')
+        return
+      }
+      setRows(home.exams)
+      setProgress(home.progress)
+      setFilesByExam(home.files)
+      setFilesErr(home.filesError ? 'Chưa lấy được file đính kèm (' + home.filesError + ').' : null)
+      setTuitionPaid(home.tuitionPaid)
+      setPublicInfo(home.publicInfo)
+      setState('ok')
+    })
+    return () => {
+      alive = false
     }
-    load()
-  }, [student])
+  }, [student, reloadKey])
 
   const now = Date.now()
 
@@ -215,7 +197,16 @@ export default function StudentDashboard() {
             </div>
           )
         })}
-        {rows.length === 0 && <p style={{ color: 'var(--muted)' }}>Chưa có đợt thi nào.</p>}
+        {state === 'loading' && rows.length === 0 && <p style={{ color: 'var(--muted)' }}>Đang tải danh sách đợt thi...</p>}
+        {state === 'error' && (
+          <div>
+            <p style={{ color: 'var(--danger)' }}>{loadErr}</p>
+            <button className="btn" onClick={() => setReloadKey((k) => k + 1)}>
+              Thử lại
+            </button>
+          </div>
+        )}
+        {state === 'ok' && rows.length === 0 && <p style={{ color: 'var(--muted)' }}>Chưa có đợt thi nào.</p>}
       </div>
     </div>
   )
