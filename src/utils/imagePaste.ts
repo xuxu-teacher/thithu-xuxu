@@ -1,4 +1,5 @@
 import type { ClipboardEvent } from 'react'
+import { shrinkDataUrl } from './shrinkImage'
 
 /**
  * Đọc 1 file ảnh thành thẻ <img> nhúng base64 — dùng để chèn trực tiếp vào
@@ -8,7 +9,8 @@ import type { ClipboardEvent } from 'react'
 export function fileToImgTag(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
-    reader.onload = () => resolve(`<br/><img src="${reader.result}" style="max-width:100%" /><br/>`)
+    reader.onload = async () =>
+      resolve(`<br/><img src="${await shrinkDataUrl(String(reader.result))}" style="max-width:100%" /><br/>`)
     reader.onerror = () => reject(reader.error)
     reader.readAsDataURL(file)
   })

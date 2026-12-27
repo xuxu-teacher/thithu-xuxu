@@ -3,7 +3,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { v4 as uuid } from 'uuid'
 import { supabase } from '../lib/supabaseClient'
 import { parseWordExam, DraftQuestionData } from '../utils/docxParser'
-import { handlePasteImage, fileToImgTag } from '../utils/imagePaste'
+import { fileToImgTag } from '../utils/imagePaste'
+import HtmlEditor from '../components/HtmlEditor'
 import { Exam, MCQOption, Question, QuestionPart, ScoringMethod, TrueFalseOption } from '../types'
 import MathRenderer from '../components/MathRenderer'
 import { exportExamToWord, downloadBlob } from '../utils/exportExamToWord'
@@ -371,13 +372,13 @@ export default function TeacherExamEdit() {
                       </button>
                     </span>
                   </div>
-                  <MathRenderer html={q.content_html} block />
+                  <MathRenderer light html={q.content_html} block />
                   {q.part === 'mcq' && (
                     <div>
                       {(q.options as MCQOption[]).map((opt) => (
                         <div className="tf-row" key={opt.key}>
                           <b style={{ color: opt.key === q.correct_answer ? 'var(--success)' : undefined }}>{opt.key}.</b>
-                          <MathRenderer html={opt.html} />
+                          <MathRenderer light html={opt.html} />
                           {opt.key === q.correct_answer && <span className="badge correct" style={{ marginLeft: 'auto' }}>Đáp án đúng</span>}
                         </div>
                       ))}
@@ -388,7 +389,7 @@ export default function TeacherExamEdit() {
                       {(q.options as TrueFalseOption[]).map((opt) => (
                         <div className="tf-row" key={opt.key}>
                           <b>{opt.key})</b>
-                          <MathRenderer html={opt.html} />
+                          <MathRenderer light html={opt.html} />
                           <span className={`badge ${opt.correct ? 'correct' : 'wrong'}`} style={{ marginLeft: 'auto' }}>
                             {opt.correct ? 'Đúng' : 'Sai'}
                           </span>
@@ -403,7 +404,7 @@ export default function TeacherExamEdit() {
                   {q.explanation_html && (
                     <div className="explanation">
                       <b>Lời giải:</b>
-                      <MathRenderer html={q.explanation_html} />
+                      <MathRenderer light html={q.explanation_html} />
                     </div>
                   )}
                 </div>
@@ -494,13 +495,13 @@ export default function TeacherExamEdit() {
                 <label>Nội dung câu hỏi (HTML — có thể chỉnh sửa trực tiếp)</label>
                 <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: -8 }}>
                   💡 Đề bị lỗi công thức/hình vẽ? Dán trực tiếp ảnh (Ctrl+V) vào ô bên dưới, hoặc bấm "📷 Chèn
-                  ảnh" để chọn file.
+                  ảnh" để chọn file. Ảnh hiện trong ô là nhãn <b>[[Ảnh 1]]</b>: cắt/dán nhãn để
+                  đổi chỗ, xóa nhãn để bỏ ảnh.
                 </p>
-                <textarea
+                <HtmlEditor
                   rows={4}
                   value={q.content_html}
-                  onChange={(e) => updateQuestion(q.key, { content_html: e.target.value })}
-                  onPaste={(e) => handlePasteImage(e, (img) => updateQuestion(q.key, { content_html: q.content_html + img }))}
+                  onChange={(html) => updateQuestion(q.key, { content_html: html })}
                 />
                 <label className="btn secondary" style={{ display: 'inline-flex', cursor: 'pointer', marginBottom: 12 }}>
                   📷 Chèn ảnh vào câu hỏi
@@ -518,7 +519,7 @@ export default function TeacherExamEdit() {
                   />
                 </label>
                 <div className="card" style={{ background: '#fafbfe' }}>
-                  <MathRenderer html={q.content_html} block />
+                  <MathRenderer light html={q.content_html} block />
                 </div>
 
                 <label>Dạng câu hỏi</label>
@@ -603,11 +604,10 @@ export default function TeacherExamEdit() {
                     ? 'Lời giải + hướng dẫn chấm (ghi điểm từng bước — AI chấm theo phần này)'
                     : 'Lời giải chi tiết'}
                 </label>
-                <textarea
+                <HtmlEditor
                   rows={3}
                   value={q.explanation_html}
-                  onChange={(e) => updateQuestion(q.key, { explanation_html: e.target.value })}
-                  onPaste={(e) => handlePasteImage(e, (img) => updateQuestion(q.key, { explanation_html: q.explanation_html + img }))}
+                  onChange={(html) => updateQuestion(q.key, { explanation_html: html })}
                 />
                 <label className="btn secondary" style={{ display: 'inline-flex', cursor: 'pointer' }}>
                   📷 Chèn ảnh vào lời giải

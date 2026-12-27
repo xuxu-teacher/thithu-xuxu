@@ -1,6 +1,7 @@
 import JSZip from 'jszip'
 import { MCQOption, ParsedImage, QuestionPart, TrueFalseOption } from '../types'
 import { cleanShortAnswerText } from './scoring'
+import { shrinkDataUrl } from './shrinkImage'
 
 /**
  * ĐỌC FILE WORD (.docx) THÀNH CÂU HỎI CÓ CẤU TRÚC
@@ -206,35 +207,14 @@ async function extractImages(
   return { images, imageRelMap }
 }
 
-/** Ảnh nhúng quá nặng (ảnh chụp/scan) -> thu về tối đa 1600px. Hình nhỏ, hình vẽ gọn giữ nguyên bản gốc. */
-const HEAVY_IMAGE_B64 = 400_000 // ~300 KB
-const MAX_IMAGE_SIDE = 1600
-
+/** Ảnh nhúng quá nặng (ảnh chụp/scan) -> thu nhỏ. Hình nhỏ, hình vẽ gọn giữ nguyên bản gốc. */
 async function shrinkLargeImages(images: Set<ParsedImage>): Promise<void> {
   for (const img of images) {
-    if (img.base64.length <= HEAVY_IMAGE_B64 || !/^image\/(png|jpeg|bmp|webp)$/.test(img.contentType)) continue
-    try {
-      const el = new Image()
-      el.src = `data:${img.contentType};base64,${img.base64}`
-      await el.decode()
-      const k = Math.min(1, MAX_IMAGE_SIDE / Math.max(el.naturalWidth, el.naturalHeight))
-      const canvas = document.createElement('canvas')
-      canvas.width = Math.round(el.naturalWidth * k)
-      canvas.height = Math.round(el.naturalHeight * k)
-      const ctx = canvas.getContext('2d')
-      if (!ctx) continue
-      ctx.fillStyle = '#ffffff'
-      ctx.fillRect(0, 0, canvas.width, canvas.height)
-      ctx.drawImage(el, 0, 0, canvas.width, canvas.height)
-      const out = canvas.toDataURL('image/jpeg', 0.88).split(',')[1]
-      canvas.width = canvas.height = 0
-      if (out && out.length < img.base64.length) {
-        img.base64 = out
-        img.contentType = 'image/jpeg'
-      }
-    } catch {
-      /* không thu nhỏ được thì giữ ảnh gốc */
-    }
+    const before = `data:${img.contentType};base64,${img.base64}`
+    const after = await shrinkDataUrl(before)
+    if (after === before) continue
+    img.base64 = after.slice(after.indexOf(',') + 1)
+    img.contentType = 'image/jpeg'
   }
 }
 

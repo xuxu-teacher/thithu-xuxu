@@ -48,15 +48,42 @@ function flushTypeset() {
   })
 }
 
+/**
+ * Đổi ảnh base64 thành địa chỉ blob ngắn: mỗi ảnh chỉ giải mã một lần, dùng lại khi vẽ lại nội dung.
+ */
+const blobUrls = new Map<string, string>()
+function withBlobImages(html: string): string {
+  if (!html.includes('src="data:image/')) return html
+  return html.replace(/src="(data:image\/[\w.+-]+;base64,[^"]+)"/g, (whole, data: string) => {
+    let url = blobUrls.get(data)
+    if (!url) {
+      try {
+        const comma = data.indexOf(',')
+        const bin = atob(data.slice(comma + 1))
+        const bytes = new Uint8Array(bin.length)
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+        url = URL.createObjectURL(new Blob([bytes], { type: data.slice(5, data.indexOf(';')) }))
+        blobUrls.set(data, url)
+      } catch {
+        return whole
+      }
+    }
+    return `src="${url}"`
+  })
+}
+
 interface Props {
   html: string
+  /** Khung xem trước ở trang soạn đề: chờ ngừng gõ mới vẽ lại, ảnh dùng địa chỉ blob cho nhẹ */
+  light?: boolean
   className?: string
   block?: boolean
 }
 
-function MathRenderer({ html, className = '', block = false }: Props) {
+function MathRenderer({ html, className = '', block = false, light = false }: Props) {
   const ref = useRef<HTMLDivElement | HTMLSpanElement>(null)
   const lastValue = useRef<string>('')
+  const drawn = useRef(false)
 
   useEffect(() => {
     // "overflow-wrap: anywhere" đặt trên khung ngoài (để chữ thường dài
@@ -79,7 +106,17 @@ function MathRenderer({ html, className = '', block = false }: Props) {
   useEffect(() => {
     if (!ref.current) return
     if (lastValue.current === html) return
-    ref.current.innerHTML = html
+    if (light && drawn.current) {
+      const timer = window.setTimeout(() => {
+        if (!ref.current) return
+        ref.current.innerHTML = withBlobImages(html)
+        lastValue.current = html
+        queueTypeset(ref.current)
+      }, 350)
+      return () => window.clearTimeout(timer)
+    }
+    drawn.current = true
+    ref.current.innerHTML = light ? withBlobImages(html) : html
     lastValue.current = html
 
     // CÔNG CỤ TẠM THỜI để tìm đúng nguyên nhân lỗi công thức: mở Console
@@ -94,7 +131,7 @@ function MathRenderer({ html, className = '', block = false }: Props) {
     }
 
     queueTypeset(ref.current)
-  }, [html])
+  }, [html, light])
 
   const Tag = block ? 'div' : 'span'
   return (

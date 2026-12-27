@@ -5,7 +5,8 @@ import { useAuth } from '../context/AuthContext'
 import { parseWordExam } from '../utils/docxParser'
 import { classifyQuestions, ClassifiedQuestionData } from '../utils/classifyQuestions'
 import { saveQuestionsToBank, BankDraftQuestion } from '../utils/questionBank'
-import { handlePasteImage, fileToImgTag } from '../utils/imagePaste'
+import { fileToImgTag } from '../utils/imagePaste'
+import HtmlEditor from '../components/HtmlEditor'
 import { MCQOption, QuestionDifficulty, QuestionPart, TrueFalseOption } from '../types'
 import { getCurriculumTopics } from '../data/curriculumTopics'
 import QuestionBankBrowser from '../components/QuestionBankBrowser'
@@ -229,11 +230,10 @@ export default function TeacherQuestionBankUpload() {
                 ) : (
                   <>
                     <label>Nội dung câu hỏi</label>
-                <textarea
+                <HtmlEditor
                   rows={3}
                   value={q.content_html}
-                  onChange={(e) => updateDraft(q.key, { content_html: e.target.value })}
-                  onPaste={(e) => handlePasteImage(e, (img) => updateDraft(q.key, { content_html: q.content_html + img }))}
+                  onChange={(html) => updateDraft(q.key, { content_html: html })}
                 />
                 <label className="btn secondary" style={{ display: 'inline-flex', cursor: 'pointer', marginBottom: 12 }}>
                   📷 Chèn ảnh
@@ -252,7 +252,7 @@ export default function TeacherQuestionBankUpload() {
                 </label>
                 <div className="card" style={{ background: '#fafbfe' }}>
                   <b style={{ fontSize: 11, color: 'var(--muted)' }}>Xem trước:</b>
-                  <MathRenderer html={q.content_html} block />
+                  <MathRenderer light html={q.content_html} block />
                 </div>
 
                 <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
@@ -366,11 +366,10 @@ export default function TeacherQuestionBankUpload() {
                 )}
 
                 <label>Lời giải chi tiết</label>
-                <textarea
+                <HtmlEditor
                   rows={2}
                   value={q.explanation_html || ''}
-                  onChange={(e) => updateDraft(q.key, { explanation_html: e.target.value })}
-                  onPaste={(e) => handlePasteImage(e, (img) => updateDraft(q.key, { explanation_html: (q.explanation_html || '') + img }))}
+                  onChange={(html) => updateDraft(q.key, { explanation_html: html })}
                 />
                   </>
                 )}

@@ -4,7 +4,8 @@ import { v4 as uuid } from 'uuid'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import { parseWordExam, DraftQuestionData } from '../utils/docxParser'
-import { handlePasteImage, fileToImgTag } from '../utils/imagePaste'
+import { fileToImgTag } from '../utils/imagePaste'
+import HtmlEditor from '../components/HtmlEditor'
 import { MCQOption, QuestionPart, TrueFalseOption } from '../types'
 import MathRenderer from '../components/MathRenderer'
 
@@ -168,11 +169,10 @@ export default function TeacherPracticeExamCreate() {
                   </div>
                 </div>
 
-                <textarea
+                <HtmlEditor
                   rows={3}
                   value={q.content_html}
-                  onChange={(e) => updateQuestion(q.key, { content_html: e.target.value })}
-                  onPaste={(e) => handlePasteImage(e, (img) => updateQuestion(q.key, { content_html: q.content_html + img }))}
+                  onChange={(html) => updateQuestion(q.key, { content_html: html })}
                 />
                 <label className="btn secondary" style={{ display: 'inline-flex', cursor: 'pointer', marginBottom: 12 }}>
                   📷 Chèn ảnh
@@ -190,7 +190,7 @@ export default function TeacherPracticeExamCreate() {
                   />
                 </label>
                 <div className="card" style={{ background: '#fafbfe' }}>
-                  <MathRenderer html={q.content_html} block />
+                  <MathRenderer light html={q.content_html} block />
                 </div>
 
                 <label>Dạng câu hỏi</label>
@@ -265,10 +265,10 @@ export default function TeacherPracticeExamCreate() {
                 )}
 
                 <label>Lời giải chi tiết</label>
-                <textarea
+                <HtmlEditor
                   rows={2}
                   value={q.explanation_html}
-                  onChange={(e) => updateQuestion(q.key, { explanation_html: e.target.value })}
+                  onChange={(html) => updateQuestion(q.key, { explanation_html: html })}
                 />
               </div>
             ))}
