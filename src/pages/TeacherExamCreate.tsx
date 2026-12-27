@@ -262,10 +262,10 @@ export default function TeacherExamCreate() {
             setSaveStep(`Đang tải file ${label} lên...`)
             await uploadExamFile(exam.id, teacher!.id, kind, f, { fileName: f.name })
           } else if (autoGen[kind] && (kind === 'source' || hasExplanations)) {
-            setSaveStep(`Đang tạo file PDF ${label}...`)
+            setSaveStep(`Đề đã lưu. Đang tạo file PDF ${label}...`)
             const blob = await generateExamPdf(title || 'Đề thi', questions, {
               withSolution: kind === 'solution',
-              onProgress: setSaveStep,
+              onProgress: (m) => setSaveStep(`Đề đã lưu. PDF ${label}: ${m}`),
             })
             await uploadExamFile(exam.id, teacher!.id, kind, blob, { generated: true })
           }

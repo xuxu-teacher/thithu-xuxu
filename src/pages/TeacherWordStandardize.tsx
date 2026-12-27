@@ -236,7 +236,8 @@ function PdfBlankTool({ file, fileName, onError }: { file: File; fileName: strin
           backgroundColor: bg,
           // Bỏ qua khung nguồn chứa TOÀN BỘ đề khi html2canvas sao chép trang —
           // đây là chỗ làm chậm/treo trước đây (mỗi lần chụp lại sao chép cả đề).
-          ignoreElements: (el) => el.hasAttribute('data-pdf-source'),
+          // Bỏ luôn cả trang web phía sau (#root) để không hết bộ nhớ với file nhiều ảnh.
+          ignoreElements: (el) => el.parentElement === document.body && el !== pageDiv,
           // index.html đặt "mjx-container { overflow-y: hidden; overflow-x: auto }".
           // Trên màn hình quy tắc này vô hại (mjx-container là phần tử inline nên
           // trình duyệt bỏ qua overflow), nhưng html2canvas vẫn CẮT theo khung

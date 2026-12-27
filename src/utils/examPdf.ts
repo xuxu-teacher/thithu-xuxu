@@ -116,6 +116,39 @@ function buildExamHtml(title: string, questions: PdfQuestion[], subtitle?: strin
   return head + parts + `<div data-pdf-block style="text-align:center;margin-top:16px">— HẾT —</div>`
 }
 
+/**
+ * Đổi thẻ riêng của MathJax (<mjx-mi>, <mjx-c>...) thành <span class="fx-mi">, <span class="fx-c">...
+ * html2canvas coi mọi thẻ có dấu "-" là "custom element" và chép ~400 thuộc tính CSS cho TỪNG ký hiệu,
+ * một đề có hàng chục nghìn ký hiệu nên rất chậm và tốn bộ nhớ. Thẻ <span> thì không bị vậy.
+ * Trả về thẻ <style> đã đổi tên tương ứng (nơi gọi tự gỡ khi xong).
+ */
+function flattenMathTags(root: HTMLElement): HTMLStyleElement {
+  const TAG = /(^|[\s,>+~(])mjx-([a-z][\w-]*)/g
+  const style = document.createElement('style')
+  const sheet = (document.getElementById('MJX-CHTML-styles') as HTMLStyleElement | null)?.sheet
+  // Đọc từ cssRules: MathJax thêm quy tắc bằng insertRule nên textContent không đủ
+  style.textContent = Array.from(sheet?.cssRules || [])
+    .map((r) =>
+      r instanceof CSSStyleRule
+        ? `${r.selectorText.replace(TAG, '$1.fx-$2')} { ${r.style.cssText} }`
+        : r instanceof CSSFontFaceRule
+          ? '' // phông chữ đã được trang nạp sẵn
+          : r.cssText,
+    )
+    .join('\n')
+  document.head.appendChild(style)
+  root.querySelectorAll('mjx-assistive-mml').forEach((n) => n.remove())
+  const nodes = Array.from(root.querySelectorAll('*')).filter((n) => n.localName.startsWith('mjx-'))
+  for (const n of nodes) {
+    const span = document.createElement('span')
+    for (const at of Array.from(n.attributes)) span.setAttribute(at.name, at.value)
+    span.classList.add('fx-' + n.localName.slice(4))
+    while (n.firstChild) span.appendChild(n.firstChild)
+    n.replaceWith(span)
+  }
+  return style
+}
+
 async function typeset(el: HTMLElement) {
   const mj = window.MathJax
   for (let i = 0; i < 50 && !mj?.typesetPromise; i++) await new Promise((r) => setTimeout(r, 100))
@@ -145,9 +178,12 @@ export async function generateExamPdf(
   )
   document.body.appendChild(src)
   let pageDiv: HTMLDivElement | null = null
+  let mathStyle: HTMLStyleElement | null = null
   try {
     opts.onProgress?.('Đang dựng công thức...')
     await typeset(src)
+    window.MathJax?.typesetClear?.([src]) // MathJax khỏi giữ tham chiếu tới bản dựng tạm
+    mathStyle = flattenMathTags(src)
     await (document as any).fonts?.ready
     await Promise.all(
       Array.from(src.querySelectorAll('img')).map((im) => (im.decode ? im.decode().catch(() => undefined) : undefined)),
@@ -212,14 +248,21 @@ export async function generateExamPdf(
         scale: 2,
         useCORS: true,
         backgroundColor: '#ffffff',
-        ignoreElements: (el) => el.hasAttribute('data-pdf-source'),
+        // html2canvas nhân bản CẢ trang web cho mỗi lần chụp. Trang soạn đề chứa mọi ô soạn, công thức và ảnh
+        // nhúng nên nhân bản hàng chục lần làm trình duyệt hết bộ nhớ và sập ("Aw, Snap!").
+        // Chỉ giữ lại đúng tờ giấy đang chụp.
+        ignoreElements: (el) => el.parentElement === document.body && el !== pageDiv,
         onclone: (doc) => {
           const st = doc.createElement('style')
-          st.textContent = 'mjx-container, mjx-container * { overflow: visible !important; max-width: none !important; }'
+          st.textContent = '.fx-container { overflow: visible !important; max-width: none !important; }' +
+            // Đoạn nối của ngoặc lớn / mũi tên dài: html2canvas không hiểu "overflow: visible clip"
+            // nên vẽ thành vạch kéo hết trang -> đổi sang hidden.
+            '.fx-stretchy-v > .fx-ext, .fx-stretchy-h > .fx-ext { overflow: hidden !important; }'
           doc.head.appendChild(st)
         },
       })
       pdf.addImage(canvas.toDataURL('image/jpeg', 0.9), 'JPEG', 0, 0, wMm, hMm)
+      canvas.width = canvas.height = 0 // trả bộ nhớ ảnh (~14 MB/trang) ngay, không chờ trình duyệt dọn
       document.body.removeChild(pageDiv)
       pageDiv = null
     }
@@ -227,6 +270,7 @@ export async function generateExamPdf(
   } finally {
     if (pageDiv?.parentNode) pageDiv.parentNode.removeChild(pageDiv)
     if (src.parentNode) src.parentNode.removeChild(src)
+    mathStyle?.remove()
   }
 }
 
