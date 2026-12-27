@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { supabase } from '../lib/supabaseClient'
+import { callRpc } from '../utils/net'
+import LoadError from '../components/LoadError'
 import { useAuth } from '../context/AuthContext'
 import { PracticeExam } from '../types'
 
@@ -8,15 +9,19 @@ export default function StudentPracticeList() {
   const { student } = useAuth()
   const [rows, setRows] = useState<PracticeExam[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadErr, setLoadErr] = useState<string | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
     async function load() {
-      const { data } = await supabase.rpc('list_practice_exams', { p_class_id: student!.class_id })
-      setRows((data as PracticeExam[]) || [])
+      setLoading(true)
+      const { data, error } = await callRpc<PracticeExam[]>('list_practice_exams', { p_class_id: student!.class_id }, { retries: 2 })
+      setLoadErr(error?.message ?? null)
+      setRows(data || [])
       setLoading(false)
     }
     if (student) load()
-  }, [student])
+  }, [student, reloadKey])
 
   return (
     <div className="container">
@@ -34,7 +39,8 @@ export default function StudentPracticeList() {
 
       <div className="card">
         {loading && <p>Đang tải...</p>}
-        {!loading && rows.length === 0 && <p style={{ color: 'var(--muted)' }}>Chưa có đề thi thử nào được tạo.</p>}
+        {!loading && loadErr && <LoadError message={loadErr} onRetry={() => setReloadKey((k) => k + 1)} />}
+        {!loading && !loadErr && rows.length === 0 && <p style={{ color: 'var(--muted)' }}>Chưa có đề thi thử nào được tạo.</p>}
         {rows.map((r) => (
           <div key={r.id} className="tf-row">
             <div style={{ flex: 1 }}>

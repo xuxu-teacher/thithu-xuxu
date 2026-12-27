@@ -244,7 +244,11 @@ export default function TeacherExamCreate() {
         points: q.points,
       }))
       const { error: qErr } = await supabase.from('questions').insert(rows)
-      if (qErr) throw qErr
+      if (qErr) {
+        // Không để lại đề rỗng: học sinh không nộp được đề rỗng nên sẽ bị khóa cả đợt thi sau.
+        await supabase.from('exams').delete().eq('id', exam.id)
+        throw qErr
+      }
 
       // Tài liệu đính kèm: ưu tiên file cô chọn; không có thì tự tạo PDF từ câu hỏi (nếu bật).
       // Lỗi ở bước này KHÔNG làm hỏng đề đã lưu — cô bổ sung được ở trang Sửa đề.

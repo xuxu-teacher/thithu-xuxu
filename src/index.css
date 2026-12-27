@@ -178,6 +178,16 @@ table.list tr:hover td { background: #fbf8ff; }
 .bar-chart .bar-count { font-size: 11px; color: var(--text-secondary); font-weight: 700; margin-bottom: 3px; }
 
 /* ---------- Chỉ hiện khi in (đề luyện tập cho học sinh) ---------- */
+/* Điện thoại: tên lớp một hàng, menu xuống hàng dưới — nút "Đăng xuất" không bị đẩy khỏi màn hình */
+@media (max-width: 720px) {
+  .topbar { flex-wrap: wrap; padding: 8px 12px; gap: 8px; }
+  .topbar-brand { font-size: 14px; }
+  .topbar-right { width: 100%; flex-wrap: wrap; gap: 6px 14px; }
+  .topbar-right .link-btn { white-space: nowrap; font-size: 13px; }
+  .topbar-user { min-width: 0; font-size: 12.5px; padding: 3px 10px 3px 4px; }
+  .topbar-user .avatar { flex: none; }
+}
+
 @media print {
   .no-print { display: none !important; }
   .topbar { display: none !important; }

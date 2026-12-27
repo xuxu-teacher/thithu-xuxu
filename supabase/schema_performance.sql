@@ -19,6 +19,16 @@
 
 begin;
 
+-- Dừng ngay nếu thiếu file phải chạy trước (thiếu thì trang Kết quả của học sinh sẽ báo lỗi).
+do $$
+begin
+  if to_regprocedure('public.get_exam_files(uuid,uuid)') is null
+     or to_regprocedure('public.list_submitted_exam_files(uuid)') is null
+     or to_regprocedure('public.exam_solutions_open(uuid)') is null then
+    raise exception 'CHƯA CHẠY supabase/schema_exam_files.sql (bản mới nhất). Hãy chạy file đó trước, rồi chạy lại file này.';
+  end if;
+end $$;
+
 -- ---------- 1) INDEX ----------
 -- attempts đã có sẵn index duy nhất (exam_id, student_id) do ràng buộc unique tạo ra.
 create index if not exists idx_exams_class_wave on exams(class_id, wave_number);
@@ -97,6 +107,7 @@ declare
 begin
   select jsonb_build_object(
            'title', e.title, 'scoring_method', e.scoring_method, 'content_version', e.content_version,
+           'solutions_open', exam_solutions_open(e.id), 'solutions_open_at', exam_solutions_open_at(e.id),
            'attempt', (select jsonb_build_object('status', a.status, 'answers', a.answers, 'score', a.score,
                               'objective_score', a.objective_score, 'essay_score', a.essay_score)
                          from attempts a where a.exam_id = e.id and a.student_id = p_student_id),
@@ -107,7 +118,7 @@ begin
 end;
 $$;
 
--- Đáp án + lời giải, CHỈ khi học sinh đã nộp bài. Không gửi lại đề bài (máy học sinh đã có).
+-- Đáp án + lời giải, CHỈ khi học sinh đã nộp bài VÀ đã qua giờ đóng cổng. Không gửi lại đề bài (máy học sinh đã có).
 create or replace function get_exam_solutions(p_exam_id uuid, p_student_id uuid)
 returns table (id uuid, correct_answer text, explanation_html text, tf_correct jsonb)
 language sql stable security definer set search_path = public as $$
@@ -116,7 +127,7 @@ language sql stable security definer set search_path = public as $$
            select jsonb_object_agg(o->>'key', o->'correct') from jsonb_array_elements(q.options) o
          ) end
     from questions q
-   where q.exam_id = p_exam_id
+   where q.exam_id = p_exam_id and exam_solutions_open(p_exam_id)
      and exists (select 1 from attempts a
                   where a.exam_id = p_exam_id and a.student_id = p_student_id and a.status = 'submitted');
 $$;
@@ -363,7 +374,7 @@ begin
   select exists(
     select 1 from attempts a
     where a.exam_id = p_exam_id and a.student_id = p_student_id and a.status = 'submitted'
-  ) into v_submitted;
+  ) and exam_solutions_open(p_exam_id) into v_submitted; -- chưa đóng cổng: trả đề KHÔNG đáp án
 
   if v_submitted then
     return query

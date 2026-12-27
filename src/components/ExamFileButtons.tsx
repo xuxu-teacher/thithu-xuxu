@@ -7,6 +7,8 @@ interface Props {
   solutionUrl: string | null
   error?: string | null
   compact?: boolean
+  /** Chú thích dưới nút Lời giải khi chưa có link (VD chưa tới giờ mở lời giải) */
+  solutionNote?: string
   /** Đề cũ chưa đính kèm file đề: nút thay thế (VD tự tạo PDF từ câu hỏi trên web) */
   fallback?: { label: string; busy: boolean; onClick: () => void }
 }
@@ -18,7 +20,7 @@ const NOTE = 'Giáo viên chưa đính kèm file cho đề này'
  * Không có file -> vẫn hiện nút MỜ kèm chú thích (không ẩn mất gây khó hiểu).
  * Chỉ render component này khi học sinh đã nộp bài; URL cũng chỉ được máy chủ trả sau khi nộp.
  */
-export default function ExamFileButtons({ title, sourceUrl, solutionUrl, error, compact, fallback }: Props) {
+export default function ExamFileButtons({ title, sourceUrl, solutionUrl, error, compact, fallback, solutionNote }: Props) {
   const [busy, setBusy] = useState<string | null>(null)
 
   async function dl(kind: 'source' | 'solution', url: string) {
@@ -31,19 +33,19 @@ export default function ExamFileButtons({ title, sourceUrl, solutionUrl, error, 
   }
 
   const fs = compact ? 13 : 14
-  const btn = (kind: 'source' | 'solution', url: string | null, label: string) => (
+  const btn = (kind: 'source' | 'solution', url: string | null, label: string, note = NOTE) => (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
       <button
         type="button"
         className={kind === 'source' ? 'btn' : 'btn secondary'}
         style={{ fontSize: fs, opacity: url ? 1 : 0.5, cursor: url ? 'pointer' : 'not-allowed' }}
         disabled={!url || busy === kind}
-        title={url ? undefined : NOTE}
+        title={url ? undefined : note}
         onClick={() => url && dl(kind, url)}
       >
         {busy === kind ? '⏳ Đang tải...' : `${label}${url ? ` (${fileExt(url).toUpperCase()})` : ''}`}
       </button>
-      {!url && <span style={{ fontSize: 11.5, color: 'var(--muted)' }}>{NOTE}</span>}
+      {!url && <span style={{ fontSize: 11.5, color: 'var(--muted)' }}>{note}</span>}
     </div>
   )
 
@@ -51,7 +53,7 @@ export default function ExamFileButtons({ title, sourceUrl, solutionUrl, error, 
     <div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         {btn('source', sourceUrl, '📄 Tải file Đề thi')}
-        {btn('solution', solutionUrl, '📘 Tải file Lời giải chi tiết')}
+        {btn('solution', solutionUrl, '📘 Tải file Lời giải chi tiết', solutionNote)}
         {fallback && (
           <button type="button" className="btn secondary" style={{ fontSize: fs }} disabled={fallback.busy} onClick={fallback.onClick}>
             {fallback.label}

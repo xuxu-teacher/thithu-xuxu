@@ -4,25 +4,35 @@ import { useAuth } from '../context/AuthContext'
 import { getDisclosureForClass, getScheduleForClass } from '../utils/teacherDisclosure'
 import { TeacherDisclosure, TeacherScheduleRow } from '../types'
 import ScheduleTable from '../components/ScheduleTable'
+import LoadError from '../components/LoadError'
 
 export default function StudentDisclosurePage() {
   const { student } = useAuth()
   const [info, setInfo] = useState<TeacherDisclosure | null>(null)
   const [rows, setRows] = useState<TeacherScheduleRow[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadErr, setLoadErr] = useState<string | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
     async function load() {
-      const [d, s] = await Promise.all([
-        getDisclosureForClass(student!.class_id),
-        getScheduleForClass(student!.class_id),
-      ])
-      setInfo(d)
-      setRows(s)
-      setLoading(false)
+      setLoading(true)
+      setLoadErr(null)
+      try {
+        const [d, s] = await Promise.all([
+          getDisclosureForClass(student!.class_id),
+          getScheduleForClass(student!.class_id),
+        ])
+        setInfo(d)
+        setRows(s)
+      } catch {
+        setLoadErr('Chưa tải được thông tin. Kiểm tra mạng rồi thử lại.')
+      } finally {
+        setLoading(false)
+      }
     }
     if (student) load()
-  }, [student])
+  }, [student, reloadKey])
 
   return (
     <div className="container">
@@ -36,6 +46,8 @@ export default function StudentDisclosurePage() {
 
       {loading ? (
         <div className="card">Đang tải...</div>
+      ) : loadErr ? (
+        <LoadError message={loadErr} onRetry={() => setReloadKey((k) => k + 1)} />
       ) : !info ? (
         <div className="card">
           <p style={{ color: 'var(--muted)' }}>Giáo viên chưa kê khai thông tin.</p>

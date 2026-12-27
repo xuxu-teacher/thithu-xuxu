@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { supabase } from '../lib/supabaseClient'
+import { callRpc } from '../utils/net'
+import LoadError from '../components/LoadError'
 import { useAuth } from '../context/AuthContext'
 
 interface Row {
@@ -18,15 +19,19 @@ export default function StudentLessons() {
   const { student } = useAuth()
   const [rows, setRows] = useState<Row[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadErr, setLoadErr] = useState<string | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
     async function load() {
-      const { data } = await supabase.rpc('get_student_lessons', { p_student_id: student!.id })
-      setRows((data as Row[]) || [])
+      setLoading(true)
+      const { data, error } = await callRpc<Row[]>('get_student_lessons', { p_student_id: student!.id }, { retries: 2 })
+      setLoadErr(error?.message ?? null)
+      setRows(data || [])
       setLoading(false)
     }
     load()
-  }, [student])
+  }, [student, reloadKey])
 
   const chapterMap = new Map<string, { title: string; lessons: Row[] }>()
   for (const r of rows) {
@@ -43,7 +48,9 @@ export default function StudentLessons() {
 
       {loading && <div className="card">Đang tải...</div>}
 
-      {!loading && chapterMap.size === 0 && (
+      {!loading && loadErr && <LoadError message={loadErr} onRetry={() => setReloadKey((k) => k + 1)} />}
+
+      {!loading && !loadErr && chapterMap.size === 0 && (
         <div className="card">
           <p style={{ color: 'var(--muted)' }}>Chưa có bài giảng nào được đăng.</p>
         </div>

@@ -36,9 +36,19 @@ export function isTransientStatus(status: number): boolean {
   return status === 0 || status === 408 || status === 429 || status >= 500
 }
 
-/** Supabase chưa có hàm này (chưa chạy file SQL tương ứng). */
+/**
+ * Supabase chưa có hàm này (chưa chạy file SQL tương ứng). Hai dạng:
+ *  - PGRST202: chính hàm được gọi chưa có;
+ *  - 42883: hàm được gọi đã có, nhưng BÊN TRONG nó gọi một hàm khác chưa có
+ *    (VD get_exam_result gọi get_exam_files). Cả hai đều phải chuyển sang cách dự phòng.
+ */
 export function isMissingFunction(err: { code?: string; message?: string } | null): boolean {
-  return !!err && (err.code === 'PGRST202' || /could not find the function/i.test(err.message || ''))
+  return !!err && (err.code === 'PGRST202' || err.code === '42883' || /could not find the function/i.test(err.message || ''))
+}
+
+/** Lỗi cấu hình máy chủ (thiếu hàm/cột/quyền) — không hiện nguyên văn tiếng Anh cho học sinh. */
+function isServerSetupError(code?: string): boolean {
+  return !!code && /^(42|PGRST)/.test(code)
 }
 
 export function backoffDelay(attempt: number): number {
@@ -76,8 +86,13 @@ const CONNECTION_MESSAGE = 'Không kết nối được máy chủ. Kiểm tra W
 
 function toCallError(status: number, message?: string, code?: string): CallError {
   const transient = isTransientStatus(status)
-  const text =
-    status === 0 ? CONNECTION_MESSAGE : transient ? 'Máy chủ đang quá tải, vui lòng thử lại sau ít phút.' : message || `Lỗi ${status}.`
+  let text = message || `Lỗi ${status}.`
+  if (status === 0) text = CONNECTION_MESSAGE
+  else if (transient) text = 'Máy chủ đang quá tải, vui lòng thử lại sau ít phút.'
+  else if (isServerSetupError(code)) {
+    console.error('[máy chủ]', code, message)
+    text = `Hệ thống đang được cập nhật. Em chụp màn hình này gửi cô giúp nhé (mã lỗi ${code}).`
+  }
   return { message: text, status, code, transient }
 }
 

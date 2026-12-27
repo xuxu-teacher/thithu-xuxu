@@ -109,7 +109,10 @@ export default function TeacherPracticeExamCreate() {
         points: q.points,
       }))
       const { error: qErr } = await supabase.from('practice_questions').insert(rows)
-      if (qErr) throw qErr
+      if (qErr) {
+        await supabase.from('practice_exams').delete().eq('id', pe.id) // không để lại đề rỗng
+        throw qErr
+      }
 
       navigate(`/teacher/classes/${classId}`)
     } catch (err: any) {

@@ -10,7 +10,7 @@ import SimilarPracticeWidget from '../components/SimilarPracticeWidget'
 import EssayFeedbackView, { EssayImages } from '../components/EssayFeedbackView'
 import { PART_TITLES, groupByPart, hasEssay as examHasEssay, round2 } from '../utils/examParts'
 import { essayEffectiveScore, gradePending, listEssays } from '../utils/essayApi'
-import { AttemptView, fetchAttempt, fetchExamResult, fetchReviewQuestions } from '../utils/examSession'
+import { AttemptView, fetchAttempt, fetchExamContent, fetchExamResult, fetchReviewQuestions } from '../utils/examSession'
 import { retryMessage, sleep } from '../utils/net'
 
 const MAX_POLLS = 12
@@ -36,6 +36,8 @@ export default function StudentResult() {
   const [files, setFiles] = useState<{ source: string | null; solution: string | null }>({ source: null, solution: null })
   const [serverSubmitted, setServerSubmitted] = useState(false)
   const [filesErr, setFilesErr] = useState<string | null>(null)
+  const [solutionsOpen, setSolutionsOpen] = useState(true) // false: chưa đóng cổng -> chỉ hiện điểm và bài làm
+  const [solutionsOpenAt, setSolutionsOpenAt] = useState<string | null>(null)
   const [examTitle, setExamTitle] = useState('')
   const [genBusy, setGenBusy] = useState<string | null>(null)
 
@@ -111,11 +113,15 @@ export default function StudentResult() {
       setExamTitle(result.title)
       setServerSubmitted(result.submitted)
       setFiles(result.files)
+      setSolutionsOpen(result.solutionsOpen)
+      setSolutionsOpenAt(result.solutionsOpenAt)
       setFilesErr(result.filesError ? 'Chưa lấy được file đính kèm (' + result.filesError + ').' : null)
       if (result.attempt?.status !== 'submitted') return
 
       setReview('loading')
-      const r = await fetchReviewQuestions(examId!, sid, result.version)
+      const r = result.solutionsOpen
+        ? await fetchReviewQuestions(examId!, sid, result.version)
+        : await fetchExamContent(examId!, sid, result.version)
       if (cancelled) return
       if (r.error) return setReview('error')
       setQuestions(r.questions)
@@ -169,9 +175,13 @@ export default function StudentResult() {
       <div className="question-block" key={q.id}>
         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
           <b>{label}</b>
-          <span className={`badge ${badgeClass}`}>
-            {round2(got)}/{q.points} điểm
-          </span>
+          {solutionsOpen ? (
+            <span className={`badge ${badgeClass}`}>
+              {round2(got)}/{q.points} điểm
+            </span>
+          ) : (
+            <span className="badge">{q.points} điểm</span>
+          )}
         </div>
         <MathRenderer html={q.content_html} />
 
@@ -182,12 +192,12 @@ export default function StudentResult() {
                 key={opt.key}
                 className="tf-row"
                 style={{
-                  background: opt.key === keyMcq ? '#dcfce7' : opt.key === ansMcq ? '#fee2e2' : undefined,
+                  background: !solutionsOpen ? undefined : opt.key === keyMcq ? '#dcfce7' : opt.key === ansMcq ? '#fee2e2' : undefined,
                 }}
               >
                 <b>{opt.key}.</b> <MathRenderer html={opt.html} />
                 {opt.key === ansMcq && <span className="badge">Bạn chọn</span>}
-                {opt.key === keyMcq && <span className="badge correct">Đáp án đúng</span>}
+                {solutionsOpen && opt.key === keyMcq && <span className="badge correct">Đáp án đúng</span>}
               </div>
             ))}
           </div>
@@ -204,9 +214,14 @@ export default function StudentResult() {
                 <div key={opt.key} className="tf-row">
                   <b>{opt.key})</b> <MathRenderer html={opt.html} />
                   <span style={{ marginLeft: 'auto' }}>
-                    Bạn chọn: <b>{studentChoice === undefined ? '(bỏ trống)' : studentChoice ? 'Đúng' : 'Sai'}</b> · Đáp
-                    án: <b>{correctChoice ? 'Đúng' : 'Sai'}</b>{' '}
-                    <span className={`badge ${isRight ? 'correct' : 'wrong'}`}>{isRight ? '✓' : '✗'}</span>
+                    Bạn chọn: <b>{studentChoice === undefined ? '(bỏ trống)' : studentChoice ? 'Đúng' : 'Sai'}</b>
+                    {solutionsOpen && (
+                      <>
+                        {' '}
+                        · Đáp án: <b>{correctChoice ? 'Đúng' : 'Sai'}</b>{' '}
+                        <span className={`badge ${isRight ? 'correct' : 'wrong'}`}>{isRight ? '✓' : '✗'}</span>
+                      </>
+                    )}
                   </span>
                 </div>
               )
@@ -216,7 +231,13 @@ export default function StudentResult() {
 
         {q.part === 'short_answer' && (
           <p>
-            Bạn trả lời: <b>{(ans as string) || '(bỏ trống)'}</b> · Đáp án đúng: <b>{q.correct_answer}</b>
+            Bạn trả lời: <b>{(ans as string) || '(bỏ trống)'}</b>
+            {solutionsOpen && (
+              <>
+                {' '}
+                · Đáp án đúng: <b>{q.correct_answer}</b>
+              </>
+            )}
           </p>
         )}
 
@@ -227,7 +248,7 @@ export default function StudentResult() {
           </div>
         )}
 
-        <SimilarPracticeWidget original={q} />
+        {solutionsOpen && <SimilarPracticeWidget original={q} />}
       </div>
     )
   }
@@ -287,6 +308,13 @@ export default function StudentResult() {
             )}
           </>
         )}
+        {attempt?.status === 'submitted' && !solutionsOpen && (
+          <div className="explanation">
+            🔒 Đáp án và lời giải sẽ mở
+            {solutionsOpenAt ? <> lúc <b>{new Date(solutionsOpenAt).toLocaleString('vi-VN')}</b></> : ' sau khi đóng cổng thi'}. Em
+            quay lại trang này sau giờ đó để xem nhé.
+          </div>
+        )}
         {gradingNote && <div className="explanation">{gradingNote}</div>}
         {(attempt?.status === 'submitted' || serverSubmitted) && (
           <div className="no-print" style={{ marginTop: 10 }}>
@@ -295,6 +323,7 @@ export default function StudentResult() {
               sourceUrl={files.source}
               solutionUrl={files.solution}
               error={filesErr}
+              solutionNote={solutionsOpen ? undefined : 'Lời giải mở sau khi đóng cổng thi'}
               fallback={
                 !files.source && questions.length > 0
                   ? {

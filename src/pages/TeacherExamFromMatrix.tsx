@@ -93,7 +93,18 @@ export default function TeacherExamFromMatrix() {
         .single()
       if (examErr) throw examErr
 
-      const cells = await generateExamFromMatrix(exam.id, teacher!.id, classRoom.grade!, rows)
+      const dropExam = () => supabase.from('exams').delete().eq('id', exam.id) // không để lại đề rỗng
+      let cells: MatrixGenerateResult[]
+      try {
+        cells = await generateExamFromMatrix(exam.id, teacher!.id, classRoom.grade!, rows)
+      } catch (genErr) {
+        await dropExam()
+        throw genErr
+      }
+      if (cells.every((c) => c.inserted === 0)) {
+        await dropExam()
+        throw new Error('Kho câu hỏi chưa có câu nào khớp ma trận này nên chưa tạo đề. Hãy bổ sung kho hoặc sửa ma trận.')
+      }
       setResult({ examId: exam.id, cells })
     } catch (err: any) {
       setError(err.message || 'Có lỗi khi sinh đề từ ma trận.')

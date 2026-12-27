@@ -89,7 +89,10 @@ export default function TeacherExamSimilar() {
         points: q.points,
       }))
       const { error: qErr } = await supabase.from('questions').insert(rows)
-      if (qErr) throw qErr
+      if (qErr) {
+        await supabase.from('exams').delete().eq('id', newExam.id) // không để lại đề rỗng
+        throw qErr
+      }
 
       navigate(`/teacher/exams/${newExam.id}/edit`)
     } catch (err: any) {

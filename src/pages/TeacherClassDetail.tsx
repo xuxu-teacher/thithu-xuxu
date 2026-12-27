@@ -101,15 +101,23 @@ export default function TeacherClassDetail() {
   async function handleAddStudent(e: FormEvent) {
     e.preventDefault()
     const code = randomCode('HS')
-    const password = newPhone.trim() || Math.random().toString(36).slice(2, 8)
-    const { data: hashed } = await supabase.rpc('hash_password', { plain: password })
-    await supabase.from('students').insert({
-      class_id: classId,
-      student_code: code,
-      full_name: newName,
-      phone: newPhone.trim() || null,
-      password_hash: hashed,
-    })
+    const phone = normalizePhone(newPhone)
+    const password = phone || Math.random().toString(36).slice(2, 8)
+    const { data: hashed, error: hashErr } = await supabase.rpc('hash_password', { plain: password })
+    const { error: insErr } = hashErr
+      ? { error: hashErr }
+      : await supabase.from('students').insert({
+          class_id: classId,
+          student_code: code,
+          full_name: newName.trim(),
+          phone: phone || null,
+          password_hash: hashed,
+        })
+    if (insErr) {
+      setLastCreated(null)
+      alert('Chưa thêm được học sinh: ' + insErr.message)
+      return
+    }
     setLastCreated({ code, password })
     setNewName('')
     setNewPhone('')
@@ -126,7 +134,7 @@ export default function TeacherClassDetail() {
    * Mật khẩu ban đầu: ƯU TIÊN số điện thoại (nếu cột này có giá trị) — vì học
    * sinh nhớ số của mình sẵn, dễ đăng nhập lần đầu. Nếu không có số điện
    * thoại, hệ thống tự sinh mật khẩu ngẫu nhiên như thêm thủ công bình thường.
-   * Học sinh có thể tự đổi mật khẩu sau khi đăng nhập lần đầu.
+   * Mật khẩu ngẫu nhiên được liệt kê trong kết quả import để giáo viên phát cho học sinh.
    */
   async function handleImportExcel(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
@@ -182,6 +190,7 @@ export default function TeacherClassDetail() {
       const dupInFile: string[] = []
       const otherErrors: string[] = []
       const seenCodes = new Set<string>()
+      const randomPasswords: string[] = [] // em không có SĐT: phải cho cô thấy mật khẩu, nếu không em đó không đăng nhập được
 
       for (const row of parsed) {
         const code = row.code || randomCode('HS')
@@ -207,13 +216,16 @@ export default function TeacherClassDetail() {
         }
         success++
         if (row.phone) withPhone++
+        else randomPasswords.push(`${row.name} — mã ${code} — mật khẩu ${password}`)
       }
 
       const failed = dupInSystem.length + dupInFile.length + otherErrors.length
       let msg =
         `Đã thêm thành công ${success}/${parsed.length} học sinh. ` +
         `Trong đó ${withPhone} em có số điện thoại → mật khẩu ban đầu chính là số điện thoại của em đó; ` +
-        `${success - withPhone} em còn lại được sinh mật khẩu ngẫu nhiên (báo học sinh vào mục "Đổi mật khẩu" để tự đặt lại).`
+        `${success - withPhone} em còn lại được sinh mật khẩu ngẫu nhiên.`
+      if (randomPasswords.length)
+        msg += `\n\n🔑 Mật khẩu của các em không có số điện thoại (chép lại NGAY, hệ thống không hiển thị lại):\n• ${randomPasswords.join('\n• ')}`
       if (failed > 0) {
         msg += `\n\n⚠ ${failed} dòng KHÔNG thêm được:`
         if (dupInSystem.length)

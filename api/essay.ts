@@ -685,6 +685,9 @@ async function actionList(body: Record<string, unknown>, auth: string | undefine
   const allPaths = rows.flatMap((r) => r.image_paths || [])
   const signed = await signUrls(allPaths)
   const now = Date.now()
+  // Trước giờ đóng cổng (+ thời gian tải ảnh): học sinh chỉ thấy điểm. Nhận xét của AI có nêu cách sửa,
+  // tức là lộ lời giải cho bạn chưa thi xong.
+  const solutionsOpen = teacher || now >= new Date(exam.close_at).getTime() + Math.max(0, exam.essay_grace_minutes ?? 10) * 60_000
   return {
     essays: rows.map((r) => ({
       id: r.id,
@@ -697,11 +700,11 @@ async function actionList(body: Record<string, unknown>, auth: string | undefine
           ? 'error'
           : r.status,
       ai_score: r.ai_score,
-      ai_feedback: r.ai_feedback,
+      ai_feedback: solutionsOpen ? r.ai_feedback : null,
       needs_review: r.needs_review,
       error_message: r.error_message,
       teacher_score: r.teacher_score,
-      teacher_comment: r.teacher_comment,
+      teacher_comment: solutionsOpen ? r.teacher_comment : null,
       graded_at: r.graded_at,
     })),
   }

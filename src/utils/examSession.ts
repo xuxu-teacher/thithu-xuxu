@@ -100,6 +100,8 @@ export interface ExamResult {
   submitted: boolean
   files: { source: string | null; solution: string | null }
   filesError: string | null
+  solutionsOpen: boolean // false: chưa tới giờ đóng cổng -> chưa cho xem đáp án/lời giải
+  solutionsOpenAt: string | null
 }
 
 export async function fetchAttempt(examId: string, studentId: string): Promise<AttemptView | null> {
@@ -119,11 +121,13 @@ export async function fetchExamResult(
     content_version: number
     attempt: AttemptView | null
     files: ExamFilesForStudent | null
+    solutions_open?: boolean
+    solutions_open_at?: string | null
   } | null>('get_exam_result', args, { onRetry })
 
   if (!r.error) {
     if (!r.data) return { result: null, error: { message: 'Không tìm thấy đề thi.', status: 404, transient: false } }
-    const { title, scoring_method, content_version, attempt, files } = r.data
+    const { title, scoring_method, content_version, attempt, files, solutions_open, solutions_open_at } = r.data
     return {
       result: {
         title,
@@ -133,6 +137,8 @@ export async function fetchExamResult(
         submitted: attempt?.status === 'submitted' || !!files?.has_submitted,
         files: { source: files?.source_url ?? null, solution: files?.solution_url ?? null },
         filesError: null,
+        solutionsOpen: solutions_open ?? true,
+        solutionsOpenAt: solutions_open_at ?? null,
       },
       error: null,
     }
@@ -140,13 +146,14 @@ export async function fetchExamResult(
   if (!isMissingFunction(r.error)) return { result: null, error: r.error }
 
   const [info, att, f] = await Promise.all([
-    callRpc<{ title: string; scoring_method: ScoringMethod }[]>('get_exam_info', { p_exam_id: examId }, { onRetry }),
+    callRpc<{ title: string; scoring_method: ScoringMethod; close_at: string }[]>('get_exam_info', { p_exam_id: examId }, { onRetry }),
     callRpc<AttemptView[]>('get_my_attempt', args, { onRetry }),
     fetchExamFiles(examId, studentId),
   ])
   const error = info.error || att.error
   if (error) return { result: null, error }
   const attempt = att.data?.[0] ?? null
+  const closeAt = info.data?.[0]?.close_at ?? null
   return {
     result: {
       title: info.data?.[0]?.title || 'de-thi',
@@ -155,6 +162,8 @@ export async function fetchExamResult(
       submitted: attempt?.status === 'submitted' || f.submitted,
       files: f.files,
       filesError: f.error,
+      solutionsOpen: !closeAt || Date.now() >= new Date(closeAt).getTime(),
+      solutionsOpenAt: closeAt,
     },
     error: null,
   }

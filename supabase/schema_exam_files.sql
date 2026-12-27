@@ -5,7 +5,7 @@
 -- (Nếu CHƯA chạy schema_fix_scoring_pdf.sql thì file này vẫn tự tạo đủ cột/bucket cần thiết.)
 --
 -- Học sinh CHƯA nộp bài: các hàm dưới đây trả URL = null (không lộ link).
--- Học sinh ĐÃ nộp bài: trả link file đề + link file lời giải (nếu GV có đính kèm).
+-- Học sinh ĐÃ nộp bài: trả link file đề; link file lời giải chỉ trả SAU GIỜ ĐÓNG CỔNG.
 -- ============================================================
 
 -- 1) Cột trên bảng exams
@@ -62,6 +62,22 @@ returns boolean language sql stable security definer as $$
   );
 $$;
 
+-- 4b) LỜI GIẢI CHỈ MỞ SAU GIỜ ĐÓNG CỔNG (tránh em nộp sớm gửi đáp án cho bạn chưa thi).
+--     Đề có tự luận: cộng thêm thời gian tải ảnh, vì lúc đó vẫn còn học sinh đang làm Phần IV.
+--     Cô dời giờ đóng cổng (cho thi bù) thì lời giải tự khóa lại tới giờ mới.
+create or replace function exam_solutions_open_at(p_exam_id uuid)
+returns timestamptz language sql stable security definer set search_path = public as $$
+  select e.close_at + case when exists (select 1 from questions q where q.exam_id = e.id and q.part = 'essay')
+                           then make_interval(mins => e.essay_grace_minutes) else interval '0' end
+    from exams e where e.id = p_exam_id;
+$$;
+create or replace function exam_solutions_open(p_exam_id uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce(now() >= exam_solutions_open_at(p_exam_id), false);
+$$;
+grant execute on function exam_solutions_open_at(uuid) to anon, authenticated;
+grant execute on function exam_solutions_open(uuid) to anon, authenticated;
+
 -- 5) File của 1 đề cho trang Kết quả. Luôn trả về 1 dòng để giao diện biết trạng thái:
 --    has_submitted = false -> 2 URL luôn null.
 drop function if exists get_exam_files(uuid, uuid);
@@ -70,7 +86,7 @@ returns table (has_submitted boolean, source_url text, solution_url text)
 language sql stable security definer as $$
   select s.ok,
          case when s.ok then nullif(e.source_pdf_url, '') end,
-         case when s.ok then nullif(e.solution_pdf_url, '') end
+         case when s.ok and exam_solutions_open(e.id) then nullif(e.solution_pdf_url, '') end
     from exams e
     cross join lateral (select student_has_submitted(e.id, p_student_id) as ok) s
    where e.id = p_exam_id;
@@ -82,7 +98,8 @@ drop function if exists list_submitted_exam_files(uuid);
 create or replace function list_submitted_exam_files(p_student_id uuid)
 returns table (exam_id uuid, source_url text, solution_url text)
 language sql stable security definer as $$
-  select e.id, nullif(e.source_pdf_url, ''), nullif(e.solution_pdf_url, '')
+  select e.id, nullif(e.source_pdf_url, ''),
+         case when exam_solutions_open(e.id) then nullif(e.solution_pdf_url, '') end
     from exams e
    where exists (
      select 1 from attempts a

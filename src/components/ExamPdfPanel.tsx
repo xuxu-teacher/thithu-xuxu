@@ -168,7 +168,7 @@ export default function ExamPdfPanel({ examId, teacherId, title, questions, file
       <h2>Tài liệu đính kèm cho học sinh (mở sau khi nộp bài)</h2>
       <p style={{ fontSize: 13, marginTop: 0 }}>
         Học sinh <b>chưa thi</b> không thấy và không nhận được link của cả hai file. Sau khi <b>nộp bài</b>, học sinh có nút{' '}
-        <b>"Tải file Đề thi"</b> và <b>"Tải file Lời giải chi tiết"</b> ở trang Kết quả và trang chủ.
+        <b>"Tải file Đề thi"</b> và <b>"Tải file Lời giải chi tiết"</b> ở trang Kết quả và trang chủ. Riêng đáp án và lời giải chỉ mở <b>sau giờ đóng cổng</b>.
       </p>
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
         <FileSlot

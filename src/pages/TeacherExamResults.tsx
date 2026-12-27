@@ -42,6 +42,7 @@ export default function TeacherExamResults() {
   const { examId } = useParams()
   const navigate = useNavigate()
   const [exam, setExam] = useState<Exam | null>(null)
+  const [loadErr, setLoadErr] = useState<string | null>(null)
   const [rows, setRows] = useState<Row[]>([])
   const [maxPoints, setMaxPoints] = useState(0)
   const [editingSchedule, setEditingSchedule] = useState(false)
@@ -52,12 +53,15 @@ export default function TeacherExamResults() {
   const [essayAttention, setEssayAttention] = useState(0)
 
   async function load() {
-    const { data: e } = await supabase.from('exams').select('*').eq('id', examId).single()
-    setExam(e as Exam)
-    if (e) {
-      setOpenAt(toLocalInputValue((e as Exam).open_at))
-      setCloseAt(toLocalInputValue((e as Exam).close_at))
+    setLoadErr(null)
+    const { data: e, error: examErr } = await supabase.from('exams').select('*').eq('id', examId).maybeSingle()
+    if (!e) {
+      setLoadErr(examErr ? 'Chưa tải được kết quả: ' + examErr.message : 'Không tìm thấy đề thi (có thể đã bị xóa).')
+      return
     }
+    setExam(e as Exam)
+    setOpenAt(toLocalInputValue((e as Exam).open_at))
+    setCloseAt(toLocalInputValue((e as Exam).close_at))
 
     const { data: questions } = await supabase.from('questions').select('points, part').eq('exam_id', examId)
     setMaxPoints((questions || []).reduce((sum: number, q: any) => sum + Number(q.points), 0))
@@ -131,7 +135,19 @@ export default function TeacherExamResults() {
     navigate(`/teacher/classes/${exam.class_id}`)
   }
 
-  if (!exam) return <div className="container">Đang tải...</div>
+  if (!exam)
+    return (
+      <div className="container">
+        {loadErr ? (
+          <div className="card">
+            <p style={{ color: 'var(--danger)' }}>{loadErr}</p>
+            <button className="btn" onClick={load}>Thử lại</button>
+          </div>
+        ) : (
+          'Đang tải...'
+        )}
+      </div>
+    )
 
   const submittedScores = rows.filter((r) => r.status === 'submitted' && r.score !== null).map((r) => r.score as number)
   const scale10 = submittedScores.map((s) => toScale10(s, maxPoints))

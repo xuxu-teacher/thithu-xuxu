@@ -151,12 +151,13 @@ export default function StudentDashboard() {
             const f = filesByExam[r.exam_id] || { source: null, solution: null }
             action = (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <Link to={`/student/exams/${r.exam_id}/result`}>Xem lại bài & lời giải →</Link>
+                <Link to={`/student/exams/${r.exam_id}/result`}>{now < close ? 'Xem điểm →' : 'Xem lại bài & lời giải →'}</Link>
                 <ExamFileButtons
                   compact
                   title={`Dot ${r.wave_number} - ${r.title}`}
                   sourceUrl={f.source}
                   solutionUrl={f.solution}
+                  solutionNote={now < close ? 'Lời giải mở sau khi đóng cổng thi' : undefined}
                   error={filesErr}
                 />
               </div>

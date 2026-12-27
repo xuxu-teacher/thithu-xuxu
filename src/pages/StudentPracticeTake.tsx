@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { supabase } from '../lib/supabaseClient'
+import { callRpc } from '../utils/net'
+import LoadError from '../components/LoadError'
 import { PracticeQuestion, MCQOption, TrueFalseOption, StudentAnswer, Question } from '../types'
 import { scoreQuestion } from '../utils/scoring'
 import MathRenderer from '../components/MathRenderer'
@@ -9,17 +10,21 @@ export default function StudentPracticeTake() {
   const { practiceExamId } = useParams()
   const [questions, setQuestions] = useState<PracticeQuestion[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadErr, setLoadErr] = useState<string | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
   const [answers, setAnswers] = useState<Record<string, StudentAnswer>>({})
   const [checked, setChecked] = useState(false)
 
   useEffect(() => {
     async function load() {
-      const { data } = await supabase.rpc('get_practice_exam_questions', { p_practice_exam_id: practiceExamId })
-      setQuestions((data as PracticeQuestion[]) || [])
+      setLoading(true)
+      const { data, error } = await callRpc<PracticeQuestion[]>('get_practice_exam_questions', { p_practice_exam_id: practiceExamId }, { retries: 2 })
+      setLoadErr(error?.message ?? null)
+      setQuestions(data || [])
       setLoading(false)
     }
     load()
-  }, [practiceExamId])
+  }, [practiceExamId, reloadKey])
 
   function resetAttempt() {
     setAnswers({})
@@ -28,6 +33,12 @@ export default function StudentPracticeTake() {
   }
 
   if (loading) return <div className="container">Đang tải...</div>
+  if (loadErr || questions.length === 0)
+    return (
+      <div className="container">
+        <LoadError message={loadErr || 'Đề này chưa có câu hỏi nào.'} onRetry={() => setReloadKey((k) => k + 1)} />
+      </div>
+    )
 
   // scoreQuestion nhận type Question — practice_questions có đúng các trường
   // cần thiết nên ép kiểu trực tiếp, không cần map field.
