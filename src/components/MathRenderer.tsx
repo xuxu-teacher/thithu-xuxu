@@ -1,4 +1,5 @@
-import { memo, useEffect, useRef } from 'react'
+import { MouseEvent, memo, useEffect, useRef } from 'react'
+import { fitContent, openImage, watchScreen } from '../utils/fitMath'
 
 /**
  * Render HTML có chứa công thức LaTeX ($...$ / $$...$$) bằng MathJax 3.
@@ -34,9 +35,12 @@ function flushTypeset() {
   const batch = [...pending]
   pending.clear()
   chain = chain.then(async () => {
+    // Mạng chậm: MathJax chưa nạp xong thì chờ (tối đa 60 giây) rồi vẽ
+    for (let i = 0; i < 300 && !window.MathJax?.typesetPromise; i++) await new Promise((r) => setTimeout(r, 200))
     const mj = window.MathJax
     const els = batch.filter((el) => el.isConnected)
-    if (!mj?.typesetPromise || els.length === 0) return // MathJax chưa nạp xong: khi nạp nó tự vẽ cả trang
+    if (els.length === 0) return
+    if (!mj?.typesetPromise) return els.forEach(fitContent)
     try {
       mj.typesetClear?.(els)
       await mj.typesetPromise(els)
@@ -45,6 +49,8 @@ function flushTypeset() {
       // Một ô lỗi không được làm hỏng các ô còn lại -> vẽ lại từng ô
       for (const el of els) await mj.typesetPromise([el]).catch(() => undefined)
     }
+    els.forEach(fitContent)
+    watchScreen()
   })
 }
 
@@ -133,11 +139,18 @@ function MathRenderer({ html, className = '', block = false, light = false }: Pr
     queueTypeset(ref.current)
   }, [html, light])
 
+  function onClick(e: MouseEvent) {
+    const t = e.target as HTMLElement
+    // Hình nằm trong phương án: chạm là chọn phương án, không phóng to
+    if (t instanceof HTMLImageElement && !light && !t.closest('label, button, a')) openImage(t.src)
+  }
+
   const Tag = block ? 'div' : 'span'
   return (
     <Tag
       ref={ref as any}
-      className={className}
+      className={`math-html ${className}`}
+      onClick={onClick}
       style={{ whiteSpace: block ? 'pre-wrap' : 'normal', overflowWrap: 'anywhere' }}
     />
   )

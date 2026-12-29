@@ -1177,6 +1177,39 @@ export async function parseGenericWordParagraphs(
   return out
 }
 
+// Bảng dùng để dàn trang (phương án A B C D, đáp án, hướng dẫn chấm...) -> vẫn đọc từng dòng như cũ
+const LAYOUT_CELL_RE =
+  /^\s*(?:[A-D]\s*[.)]|[a-d]\s*\)|C(?:âu|au)(?:\s*\d|\s*$)|B(?:ài|ai)\s*\d|PH(?:Ầ|A)N\s|L(?:ời|oi)\s*gi(?:ải|ai)|H(?:ướng|uong)\s*d(?:ẫn|an)|(?:Đ|D)(?:áp|ap)\s*(?:án|an|số|so)|Ch(?:ọn|on)\s*[A-D]\b|N(?:ội|oi)\s*dung)/i
+
+/**
+ * Bảng số liệu trong đề (bảng tần số, bảng phân bố...): giữ thành bảng HTML thật. Trước đây các ô bị dồn
+ * thành một dòng chữ nên học sinh không đọc được. Trong lúc tách câu, bảng được thay bằng nhãn [[BANG_n]].
+ */
+function extractDataTables(documentXml: string, oleLatexMap: Map<string, string>): { xml: string; tables: string[] } {
+  const tables: string[] = []
+  const xml = documentXml.replace(/<w:tbl>[\s\S]*?<\/w:tbl>/g, (tbl) => {
+    if (tbl.indexOf('<w:tbl>', 1) !== -1) return tbl // bảng lồng nhau
+    if (/<w:(?:drawing|pict)\b/.test(tbl.replace(/<w:object\b[\s\S]*?<\/w:object>/g, ''))) return tbl // bảng chứa hình
+    const rows = (tbl.match(/<w:tr\b[\s\S]*?<\/w:tr>/g) || []).map((tr) =>
+      (tr.match(/<w:tc\b[\s\S]*?<\/w:tc>/g) || []).map((tc) => ({
+        span: Number(tc.match(/<w:gridSpan\b[^>]*w:val="(\d+)"/)?.[1] || 1),
+        lines: extractParagraphsRaw(tc, oleLatexMap).map((p) => p.text),
+      })),
+    )
+    const cells = rows.flat()
+    if (cells.length < 2 || !cells.some((c) => c.lines.length > 0)) return tbl
+    if (cells.some((c) => c.lines.some((t) => LAYOUT_CELL_RE.test(t)))) return tbl
+    const td = (c: (typeof cells)[number]) =>
+      `<td${c.span > 1 ? ` colspan="${c.span}"` : ''} style="border:1px solid currentColor;padding:4px 8px;text-align:center">` +
+      `${c.lines.map(escapeHtmlPreserveLaTeX).join('<br/>') || '&nbsp;'}</td>`
+    tables.push(
+      `<table style="border-collapse:collapse;margin:6px 0">${rows.map((r) => `<tr>${r.map(td).join('')}</tr>`).join('')}</table>`,
+    )
+    return `<w:p><w:r><w:t>[[BANG_${tables.length - 1}]]</w:t></w:r></w:p>`
+  })
+  return { xml, tables }
+}
+
 export async function parseWordExam(file: File): Promise<ParseWordResult> {
   const arrayBuffer = await file.arrayBuffer()
   const zip = await JSZip.loadAsync(arrayBuffer)
@@ -1195,7 +1228,8 @@ export async function parseWordExam(file: File): Promise<ParseWordResult> {
   if (!rawXml) throw new Error('Không tìm thấy document.xml — file Word có thể bị hỏng.')
   const { xml: documentXml, total: equationCount, failed: equationFailed } = replaceOmmlWithLatex(rawXml)
 
-  const paragraphs = extractParagraphsRaw(documentXml, oleLatexMap)
+  const { xml: bodyXml, tables } = extractDataTables(documentXml, oleLatexMap)
+  const paragraphs = extractParagraphsRaw(bodyXml, oleLatexMap)
   const sec = detectSections(paragraphs)
 
   const part1 = parsePart1(paragraphs, sec.part1.start, sec.part1.end, images)
@@ -1205,7 +1239,16 @@ export async function parseWordExam(file: File): Promise<ParseWordResult> {
 
   const all = [...part1, ...part2, ...part3, ...part4]
   await shrinkLargeImages(new Set(all.flatMap((q) => [...q.images, ...q.solutionImages])))
-  const questions = all.map((q, i) => rawToDraft(q, i))
+  const withTables = (html: string) => html.replace(/\[\[BANG_(\d+)\]\]/g, (_, n: string) => tables[Number(n)] ?? '')
+  const questions = all.map((q, i) => {
+    const d = rawToDraft(q, i)
+    return {
+      ...d,
+      content_html: withTables(d.content_html),
+      explanation_html: withTables(d.explanation_html),
+      options: d.options.map((o) => ({ ...o, html: withTables(o.html) })) as DraftQuestionData['options'],
+    }
+  })
 
   return {
     questions,

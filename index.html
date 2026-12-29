@@ -30,8 +30,8 @@
     </script>
     <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
     <style>
-      /* Công thức dài tự cuộn trong khung, không đẩy vỡ trang */
-      mjx-container { max-width: 100%; overflow-x: auto; }
+      /* Công thức riêng dòng quá dài thì cuộn; công thức trong dòng do src/utils/fitMath.ts xử lý */
+      mjx-container[display='true'] { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
       mjx-container[display='true'] { margin: 0.5em 0 !important; }
       html, body, #root { overflow-x: hidden; max-width: 100%; }
       img { max-width: 100%; height: auto; }

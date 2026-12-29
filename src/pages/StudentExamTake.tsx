@@ -618,10 +618,10 @@ export default function StudentExamTake() {
             {((q.options as TrueFalseOption[]) || []).map((opt) => {
               const current = (answers[q.id] as Record<string, boolean>) || {}
               return (
-                <div className="tf-row" key={opt.key}>
+                <div className="tf-row tf-statement" key={opt.key}>
                   <b>{opt.key})</b>
                   <MathRenderer html={opt.html} className="" />
-                  <span style={{ marginLeft: 'auto', display: 'flex', gap: 12 }}>
+                  <span className="tf-choices">
                     <label style={{ margin: 0 }}>
                       <input
                         type="radio"
@@ -759,8 +759,8 @@ export default function StudentExamTake() {
     <div className="exam-page">
       <div className="exam-head">
         <div className="exam-head-row">
-          <div>
-            <b>
+          <div className="exam-head-text">
+            <b className={phase === 'main' && !forced && saveState !== 'idle' ? 'wide-only' : undefined}>
               {forced
                 ? 'Đã khóa bài'
                 : phase === 'grace'

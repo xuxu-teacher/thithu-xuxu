@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 export type NavStatus = 'done' | 'partial' | 'todo'
 export interface NavItem {
@@ -27,12 +27,34 @@ export default function ExamQuestionNav({
   submitting: boolean
 }) {
   const [open, setOpen] = useState(false)
+  // Điện thoại: cuộn xuống đọc đề thì ẩn thanh dưới cho rộng, cuộn lên hoặc tới cuối đề thì hiện lại
+  const [hidden, setHidden] = useState(false)
+  useEffect(() => {
+    let last = window.scrollY
+    const onScroll = () => {
+      const y = window.scrollY
+      const atEnd = y + window.innerHeight >= document.documentElement.scrollHeight - 80
+      if (atEnd || y < 40) setHidden(false)
+      else if (Math.abs(y - last) < 12) return
+      else setHidden(y > last)
+      last = y
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
+
   const all = groups.flatMap((g) => g.items)
   const done = all.filter((i) => i.status === 'done').length
   const flagged = all.filter((i) => i.flagged).length
 
   return (
-    <aside className={`exam-nav ${open ? 'open' : ''}`} aria-label="Danh sách câu hỏi">
+    <>
+    {open && <div className="exam-nav-backdrop" onClick={() => setOpen(false)} />}
+    <aside
+      className={`exam-nav ${open ? 'open' : ''} ${hidden && !open ? 'tucked' : ''}`}
+      aria-label="Danh sách câu hỏi"
+      onFocus={() => setHidden(false)}
+    >
       <div className="exam-nav-bar">
         <button type="button" className="btn secondary exam-nav-toggle" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
           {open ? 'Đóng ▾' : 'Danh sách câu ▴'}
@@ -75,5 +97,6 @@ export default function ExamQuestionNav({
         </div>
       </div>
     </aside>
+    </>
   )
 }

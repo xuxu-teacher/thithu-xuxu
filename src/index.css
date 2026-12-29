@@ -249,16 +249,54 @@ html.exam-mode .topbar { display: none; }
 .exam-dialog { background: var(--card); border-radius: var(--radius); padding: 24px; max-width: 440px; width: 100%; box-shadow: var(--shadow-lg); }
 .exam-dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 
+/* ---------- Công thức, bảng, hình vừa màn hình (src/utils/fitMath.ts) ---------- */
+.tf-row > .math-html { min-width: 0; }
+.math-part { display: inline-block; white-space: nowrap; padding: 3px 0; }
+mjx-container.math-wrap { white-space: normal !important; }
+mjx-container.math-wrap mjx-math, mjx-container.math-wrap mjx-math :has(> .math-part) { display: inline !important; white-space: normal !important; }
+mjx-container.math-scroll { display: inline-block !important; max-width: 100%; overflow-x: auto; overflow-y: hidden; vertical-align: middle; padding: 4px 0 6px; border-bottom: 2px dashed var(--primary); }
+.wide-scroll { overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
+.wide-scroll td, .wide-scroll th { white-space: nowrap; }
+.wide-box.is-wide::after { content: '↔ Vuốt ngang để xem hết bảng'; display: block; font-size: 12.5px; color: var(--primary-dark); margin-top: 4px; }
+.math-html img { cursor: zoom-in; }
+label .math-html img { cursor: inherit; }
+.image-zoom { position: fixed; inset: 0; z-index: 80; background: white; overflow: auto; }
+.image-zoom img { display: block; max-width: none; width: max(100vw, min(200vw, 1100px)); margin: auto; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.image-zoom button { position: fixed; top: 12px; right: 12px; border: 0; border-radius: 999px; background: var(--primary-dark); color: white; font: inherit; font-weight: 700; padding: 10px 16px; }
+
+.exam-nav-backdrop { display: none; }
+.tf-choices { margin-left: auto; display: flex; gap: 12px; flex: none; }
+
 @media (max-width: 900px) {
-  .exam-page { padding-bottom: 96px; }
+  .exam-page { padding: 0 8px 80px; }
   .exam-layout { grid-template-columns: minmax(0, 1fr); }
-  .exam-layout .question-block { padding: 16px 14px; }
-  .exam-nav { position: fixed; top: auto; left: 0; right: 0; bottom: 0; z-index: 30; border-radius: 16px 16px 0 0; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); box-shadow: 0 -6px 20px rgba(124, 58, 237, 0.16); }
+  .exam-layout .question-block { padding: 12px 10px 12px 12px; margin-bottom: 12px; border-left-width: 4px; scroll-margin-top: 56px; font-size: 16px; }
   .wide-only { display: none; }
+
+  .exam-head { margin: 0 -8px 10px; padding: 5px 12px; }
+  .exam-head .timer { font-size: 16px; padding: 5px 12px; }
+  .exam-head .flag-btn { padding: 5px 11px; }
+  .exam-head-text { min-width: 0; font-size: 14.5px; line-height: 1.25; }
+
+  .exam-option { font-size: 16px; }
+  .exam-layout .tf-row { padding: 9px 4px; gap: 8px; }
+  .exam-layout .tf-row input[type='radio'] { width: 20px !important; height: 20px; flex: none; margin: 0; }
+  /* Ý đúng/sai: câu chữ dùng hết bề ngang, hai ô chọn nằm dòng dưới */
+  .tf-statement { flex-wrap: wrap; }
+  .tf-statement > .math-html { flex: 1 1 calc(100% - 40px); }
+  .tf-choices { width: 100%; margin: 0; padding-left: 24px; gap: 10px; }
+  .tf-choices label { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; border: 1.5px solid var(--border-strong); border-radius: 10px; font-size: 15px; }
+  .tf-choices label:has(input:checked) { background: var(--primary-light); border-color: var(--primary); color: var(--primary-dark); }
+
+  .exam-nav { position: fixed; top: auto; left: 0; right: 0; bottom: 0; z-index: 30; border-radius: 14px 14px 0 0; padding: 5px 10px calc(5px + env(safe-area-inset-bottom)); box-shadow: 0 -4px 14px rgba(124, 58, 237, 0.16); transition: transform 0.2s ease; }
+  .exam-nav.tucked { transform: translateY(110%); }
+  .exam-nav-backdrop { display: block; position: fixed; inset: 0; z-index: 29; background: rgba(30, 21, 51, 0.35); }
   .exam-nav-toggle { display: inline-flex; }
-  .exam-nav-body { display: none; max-height: 55vh; }
+  .exam-nav-count { white-space: nowrap; font-size: 13px; }
+  .exam-nav-body { display: none; max-height: 50vh; padding-bottom: 8px; }
   .exam-nav.open .exam-nav-body { display: block; }
-  .exam-nav-bar .btn { padding: 10px 14px; font-size: 13.5px; }
+  .exam-nav-bar .btn { padding: 9px 13px; font-size: 13.5px; }
 }
+@media (max-width: 900px) and (prefers-reduced-motion: reduce) { .exam-nav { transition: none; } }
 
 @media print { .exam-page { display: none !important; } }
