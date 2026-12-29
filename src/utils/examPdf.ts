@@ -297,7 +297,7 @@ export async function uploadExamFile(
   const path = `${teacherId}/${examId}/${kind}-${uuid()}.${ext}`
   const { error: upErr } = await supabase.storage
     .from(EXAM_PDF_BUCKET)
-    .upload(path, file, { contentType: MIME_BY_EXT[ext], upsert: false })
+    .upload(path, file, { contentType: MIME_BY_EXT[ext], upsert: false, cacheControl: '31536000' }) // đường dẫn đổi mỗi lần thay file -> CDN giữ 1 năm
   if (upErr) {
     const hint = /bucket/i.test(upErr.message)
       ? ' — chưa có bucket "exam-files": chạy supabase/schema_exam_files.sql'

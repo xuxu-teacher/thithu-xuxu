@@ -181,10 +181,25 @@ Với mỗi câu đánh số [0], [1], ... hãy trả về đúng một dòng JS
   })
 }
 
+/** Chỉ giáo viên đã đăng nhập: khóa công khai của web không đủ, tránh học sinh nhờ AI giải đề đang thi. */
+async function isTeacher(req: Request): Promise<boolean> {
+  const auth = req.headers.get('authorization') || ''
+  const r = await fetch(`${Deno.env.get('SUPABASE_URL')}/auth/v1/user`, {
+    headers: { authorization: auth, apikey: Deno.env.get('SUPABASE_ANON_KEY') || '' },
+  })
+  return r.ok
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: CORS_HEADERS })
   }
+
+  if (!(await isTeacher(req)))
+    return new Response(JSON.stringify({ error: 'Cần đăng nhập tài khoản giáo viên.' }), {
+      status: 401,
+      headers: { ...CORS_HEADERS, 'content-type': 'application/json' },
+    })
 
   try {
     const apiKey = Deno.env.get('ANTHROPIC_API_KEY')

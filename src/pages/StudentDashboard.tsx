@@ -2,6 +2,7 @@ import { ReactNode, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { HomeExam, HomeProgress, PublicInfo, fetchStudentHome } from '../utils/studentHome'
+import { ExamFileUrls } from '../utils/examFilesApi'
 import ExamFileButtons from '../components/ExamFileButtons'
 
 function stabilityLabel(stdDev: number): { text: string; cls: string } {
@@ -16,7 +17,7 @@ export default function StudentDashboard() {
   const [progress, setProgress] = useState<HomeProgress[]>([])
   const [tuitionPaid, setTuitionPaid] = useState<boolean | null>(null)
   // File đính kèm của các đề ĐÃ nộp (máy chủ lọc; đề cũ chưa có file vẫn có mặt với URL = null)
-  const [filesByExam, setFilesByExam] = useState<Record<string, { source: string | null; solution: string | null }>>({})
+  const [filesByExam, setFilesByExam] = useState<Record<string, ExamFileUrls>>({})
   const [filesErr, setFilesErr] = useState<string | null>(null)
   const [loadErr, setLoadErr] = useState<string | null>(null)
   const [publicInfo, setPublicInfo] = useState<PublicInfo | null>(null)
@@ -148,16 +149,17 @@ export default function StudentDashboard() {
 
           // Đã thi = trạng thái bài 'submitted' HOẶC máy chủ xác nhận đã nộp (có trong list_submitted_exam_files)
           if (r.attempt_status === 'submitted' || filesByExam[r.exam_id]) {
-            const f = filesByExam[r.exam_id] || { source: null, solution: null }
+            const f: ExamFileUrls = filesByExam[r.exam_id] || { source: null, solution: null }
+            const opened = f.opened ?? now >= close
             action = (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <Link to={`/student/exams/${r.exam_id}/result`}>{now < close ? 'Xem điểm →' : 'Xem lại bài & lời giải →'}</Link>
+                <Link to={`/student/exams/${r.exam_id}/result`}>{opened ? 'Xem lại bài & lời giải →' : 'Đã nộp bài. Xem giờ mở điểm và đáp án →'}</Link>
                 <ExamFileButtons
                   compact
                   title={`Dot ${r.wave_number} - ${r.title}`}
                   sourceUrl={f.source}
                   solutionUrl={f.solution}
-                  solutionNote={now < close ? 'Lời giải mở sau khi đóng cổng thi' : undefined}
+                  solutionNote={opened ? undefined : 'Mở sau khi đóng cổng thi'}
                   error={filesErr}
                 />
               </div>

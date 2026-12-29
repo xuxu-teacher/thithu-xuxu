@@ -18,6 +18,7 @@ export interface RetryInfo {
 export interface CallOptions {
   retries?: number
   timeoutMs?: number
+  baseDelayMs?: number // lần thử lại đầu tiên chờ bao lâu (sau đó gấp đôi dần)
   onRetry?: (info: RetryInfo) => void
 }
 
@@ -51,8 +52,8 @@ function isServerSetupError(code?: string): boolean {
   return !!code && /^(42|PGRST)/.test(code)
 }
 
-export function backoffDelay(attempt: number): number {
-  return BASE_DELAY_MS * 2 ** (attempt - 1) * (0.75 + Math.random() * 0.5)
+export function backoffDelay(attempt: number, base = BASE_DELAY_MS): number {
+  return base * 2 ** (attempt - 1) * (0.75 + Math.random() * 0.5)
 }
 
 export function retryMessage({ attempt, max, delayMs }: RetryInfo): string {
@@ -72,11 +73,11 @@ async function withTimeout<T>(timeoutMs: number, task: (signal: AbortSignal) => 
 
 type Outcome<T> = { data: T; error: null } | { data: null; error: CallError }
 
-async function retryLoop<T>(once: () => Promise<Outcome<T>>, retries: number, onRetry?: (i: RetryInfo) => void) {
+async function retryLoop<T>(once: () => Promise<Outcome<T>>, retries: number, onRetry?: (i: RetryInfo) => void, baseDelayMs?: number) {
   for (let attempt = 1; ; attempt++) {
     const r = await once()
     if (!r.error || !r.error.transient || attempt > retries) return r
-    const delayMs = backoffDelay(attempt)
+    const delayMs = backoffDelay(attempt, baseDelayMs)
     onRetry?.({ attempt, max: retries, delayMs })
     await sleep(delayMs)
   }
@@ -98,7 +99,7 @@ function toCallError(status: number, message?: string, code?: string): CallError
 
 /** Gọi hàm RPC của Supabase. */
 export function callRpc<T>(fn: string, args: Record<string, unknown>, opts: CallOptions = {}): Promise<Outcome<T>> {
-  const { retries = 5, timeoutMs = 20_000, onRetry } = opts
+  const { retries = 5, timeoutMs = 20_000, baseDelayMs, onRetry } = opts
   return retryLoop<T>(
     async () => {
       try {
@@ -111,6 +112,7 @@ export function callRpc<T>(fn: string, args: Record<string, unknown>, opts: Call
     },
     retries,
     onRetry,
+    baseDelayMs,
   )
 }
 

@@ -41,7 +41,7 @@ export interface StudentHome {
 interface HomeRpc {
   exams: HomeExam[]
   progress: HomeProgress[]
-  files: { exam_id: string; source_url: string | null; solution_url: string | null }[]
+  files: { exam_id: string; source_url: string | null; solution_url: string | null; opened?: boolean }[]
   tuition_paid: boolean | null
   public_info: PublicInfo | null
 }
@@ -57,7 +57,7 @@ export async function fetchStudentHome(
       home: {
         exams: d.exams,
         progress: d.progress,
-        files: Object.fromEntries(d.files.map((f) => [f.exam_id, { source: f.source_url, solution: f.solution_url }])),
+        files: Object.fromEntries(d.files.map((f) => [f.exam_id, { source: f.source_url, solution: f.solution_url, opened: f.opened }])),
         filesError: null,
         tuitionPaid: d.tuition_paid,
         publicInfo: d.public_info,

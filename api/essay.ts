@@ -685,9 +685,10 @@ async function actionList(body: Record<string, unknown>, auth: string | undefine
   const allPaths = rows.flatMap((r) => r.image_paths || [])
   const signed = await signUrls(allPaths)
   const now = Date.now()
-  // Trước giờ đóng cổng (+ thời gian tải ảnh): học sinh chỉ thấy điểm. Nhận xét của AI có nêu cách sửa,
-  // tức là lộ lời giải cho bạn chưa thi xong.
-  const solutionsOpen = teacher || now >= new Date(exam.close_at).getTime() + Math.max(0, exam.essay_grace_minutes ?? 10) * 60_000
+  // Chưa tới lúc mở đáp án (exams.answer_reveal_mode): không gửi điểm và nhận xét. Nhận xét của AI có nêu
+  // cách sửa, tức là lộ lời giải cho bạn chưa thi xong.
+  const byTime = () => now >= new Date(exam.close_at).getTime() + Math.max(0, exam.essay_grace_minutes ?? 10) * 60_000
+  const solutionsOpen = teacher || (await rpc<boolean>('exam_solutions_open', { p_exam_id: examId }).catch(byTime)) === true
   return {
     essays: rows.map((r) => ({
       id: r.id,
@@ -699,11 +700,11 @@ async function actionList(body: Record<string, unknown>, auth: string | undefine
         r.status === 'grading' && r.grading_started_at && now - new Date(r.grading_started_at).getTime() > GRADING_STALE_MS
           ? 'error'
           : r.status,
-      ai_score: r.ai_score,
+      ai_score: solutionsOpen ? r.ai_score : null,
       ai_feedback: solutionsOpen ? r.ai_feedback : null,
       needs_review: r.needs_review,
       error_message: r.error_message,
-      teacher_score: r.teacher_score,
+      teacher_score: solutionsOpen ? r.teacher_score : null,
       teacher_comment: solutionsOpen ? r.teacher_comment : null,
       graded_at: r.graded_at,
     })),
@@ -783,7 +784,8 @@ async function actionGrade(body: Record<string, unknown>, auth: string | undefin
       },
     })
     const total = await rpc<number>('recalc_attempt_total', { p_exam_id: examId, p_student_id: studentId })
-    return { status: 'graded', ai_score: grade.score, total }
+    // Trình duyệt học sinh cũng gọi hàm này: điểm chỉ trả cho giáo viên, học sinh xem qua action 'list'.
+    return teacher ? { status: 'graded', ai_score: grade.score, total } : { status: 'graded' }
   } catch (e) {
     const msg = (e as Error).message || 'Lỗi không xác định.'
     await sb(base, {

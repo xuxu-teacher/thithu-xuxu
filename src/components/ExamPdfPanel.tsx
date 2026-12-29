@@ -1,4 +1,5 @@
 import { ChangeEvent, useState } from 'react'
+import { confirmExamOnlyFile } from '../utils/checkExamOnlyFile'
 import {
   ACCEPT_EXAM_FILE,
   ExamFileKind,
@@ -36,7 +37,7 @@ interface Props {
 
 const META: Record<ExamFileKind, { label: string; icon: string; desc: string; genLabel: string }> = {
   source: {
-    label: 'Ô 1 · File Đề thi',
+    label: 'Ô 1 · File chỉ đề (không đáp án)',
     icon: '📄',
     desc: 'Chỉ đề bài, để học sinh in ra làm lại. Nhận PDF hoặc Word.',
     genLabel: 'Tạo PDF đề từ câu hỏi (không đáp án)',
@@ -82,11 +83,12 @@ function FileSlot({
     }
   }
 
-  function onPick(e: ChangeEvent<HTMLInputElement>) {
+  async function onPick(e: ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0]
     e.target.value = ''
     if (!f) return
     if (!isAcceptedExamFile(f)) return setErr('Chỉ nhận file .pdf, .docx hoặc .doc')
+    if (kind === 'source' && !(await confirmExamOnlyFile(f))) return
     run('Đang tải file lên...', async () => {
       const r = await uploadExamFile(examId, teacherId, kind, f, { fileName: f.name, oldPath: file.path })
       onChange({ url: r.url, path: r.path, generated: false })
@@ -165,10 +167,10 @@ function FileSlot({
 export default function ExamPdfPanel({ examId, teacherId, title, questions, files, onChange }: Props) {
   return (
     <div className="card">
-      <h2>Tài liệu đính kèm cho học sinh (mở sau khi nộp bài)</h2>
+      <h2>Tài liệu đính kèm cho học sinh </h2>
       <p style={{ fontSize: 13, marginTop: 0 }}>
-        Học sinh <b>chưa thi</b> không thấy và không nhận được link của cả hai file. Sau khi <b>nộp bài</b>, học sinh có nút{' '}
-        <b>"Tải file Đề thi"</b> và <b>"Tải file Lời giải chi tiết"</b> ở trang Kết quả và trang chủ. Riêng đáp án và lời giải chỉ mở <b>sau giờ đóng cổng</b>.
+        Học sinh <b>chưa nộp bài</b> không nhận được link của cả hai file. Nút tải hiện ở trang Kết quả và trang chủ khi đề mở
+        đáp án, theo lựa chọn ở mục <b>"Xem đáp án & chống gian lận"</b>.
       </p>
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
         <FileSlot

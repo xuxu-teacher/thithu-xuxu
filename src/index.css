@@ -194,3 +194,71 @@ table.list tr:hover td { background: #fbf8ff; }
   body { background: white; }
   .question-block { break-inside: avoid; box-shadow: none; }
 }
+
+/* ---------- Ô chọn có chú thích (cấu hình đề) ---------- */
+.check-row { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; margin: 0; cursor: pointer; color: var(--text); }
+.check-row input { width: 18px; height: 18px; margin: 1px 0 0; flex: none; accent-color: var(--primary); }
+.check-row small { display: block; font-size: 12.5px; font-weight: 400; color: var(--text-secondary); }
+
+/* ---------- Trang làm bài ---------- */
+/* overflow-x: hidden ở index.html làm "sticky" mất tác dụng; "clip" vẫn chặn tràn ngang mà giữ được đồng hồ */
+html.exam-mode, html.exam-mode body, html.exam-mode #root { overflow-x: clip; }
+html.exam-mode .topbar { display: none; }
+.exam-page { max-width: 1240px; margin: 0 auto; padding: 0 16px 40px; }
+.exam-head {
+  position: sticky; top: 0; z-index: 15; background: var(--card); margin: 0 -16px 16px; padding: 10px 16px;
+  border-bottom: 1px solid var(--border-strong); box-shadow: var(--shadow-sm);
+}
+.exam-head-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.exam-head .timer { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.exam-head p { font-size: 13px; margin: 6px 0 0; }
+.save-chip { font-size: 12.5px; font-weight: 600; color: var(--text-secondary); }
+.save-chip.synced { color: #15803d; }
+.save-chip.offline { color: #b45309; }
+.save-chip.unsaved { color: var(--danger); }
+.exam-layout { display: grid; grid-template-columns: minmax(0, 1fr) 264px; gap: 20px; align-items: start; }
+.exam-protected { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.exam-protected input { user-select: text; -webkit-user-select: text; }
+.exam-layout .question-block { scroll-margin-top: 96px; }
+.question-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.flag-btn { margin-left: auto; border: 1px solid var(--border-strong); background: white; color: var(--text-secondary); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.flag-btn[aria-pressed='true'] { background: var(--warn-light); border-color: var(--warn); color: #92400e; }
+.exam-option { cursor: pointer; color: var(--text); margin: 0; font-weight: 400; font-size: 15px; }
+.exam-option.picked { background: var(--primary-light); }
+
+.exam-nav { position: sticky; top: 88px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; box-shadow: var(--shadow-sm); }
+.exam-nav-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.exam-nav-toggle { display: none; }
+.exam-nav-count { font-size: 13.5px; }
+.exam-nav-bar .btn { padding: 9px 16px; white-space: nowrap; }
+.exam-nav-body { margin-top: 8px; padding: 6px 6px 0 0; max-height: calc(100vh - 200px); overflow-y: auto; }
+.exam-nav-title { font-size: 12.5px; font-weight: 700; color: var(--text-secondary); margin: 10px 0 6px; }
+.exam-nav-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 6px; }
+.exam-nav-item { position: relative; height: 40px; border: 1.5px solid var(--border-strong); border-radius: 10px; background: white; color: var(--text); font: inherit; font-weight: 700; cursor: pointer; }
+.exam-nav-item.done { background: var(--primary); border-color: var(--primary); color: white; }
+.exam-nav-item.partial { background: var(--primary-light); border-color: var(--primary); color: var(--primary-dark); }
+.exam-nav-item.flagged::after { content: ''; position: absolute; top: -4px; right: -4px; width: 12px; height: 12px; border-radius: 50%; background: var(--warn); border: 2px solid white; }
+.exam-nav-legend { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 12px; font-size: 12px; color: var(--text-secondary); }
+.exam-nav-legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; border: 1.5px solid var(--border-strong); vertical-align: -1px; }
+.exam-nav-legend i.done { background: var(--primary); border-color: var(--primary); }
+.exam-nav-legend i.partial { background: var(--primary-light); border-color: var(--primary); }
+.exam-nav-legend i.flagged { background: var(--warn); border-color: var(--warn); border-radius: 50%; }
+
+.exam-overlay { position: fixed; inset: 0; z-index: 60; background: rgba(30, 21, 51, 0.82); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.exam-overlay.solid { background: var(--bg); }
+.exam-dialog { background: var(--card); border-radius: var(--radius); padding: 24px; max-width: 440px; width: 100%; box-shadow: var(--shadow-lg); }
+.exam-dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+
+@media (max-width: 900px) {
+  .exam-page { padding-bottom: 96px; }
+  .exam-layout { grid-template-columns: minmax(0, 1fr); }
+  .exam-layout .question-block { padding: 16px 14px; }
+  .exam-nav { position: fixed; top: auto; left: 0; right: 0; bottom: 0; z-index: 30; border-radius: 16px 16px 0 0; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); box-shadow: 0 -6px 20px rgba(124, 58, 237, 0.16); }
+  .wide-only { display: none; }
+  .exam-nav-toggle { display: inline-flex; }
+  .exam-nav-body { display: none; max-height: 55vh; }
+  .exam-nav.open .exam-nav-body { display: block; }
+  .exam-nav-bar .btn { padding: 10px 14px; font-size: 13.5px; }
+}
+
+@media print { .exam-page { display: none !important; } }

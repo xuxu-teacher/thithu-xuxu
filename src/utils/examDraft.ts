@@ -12,6 +12,8 @@ export interface ExamDraft {
   answers: Answers
   dirty: boolean // còn thay đổi chưa gửi được lên máy chủ
   tabSwitches: number
+  submitKey?: string // khóa chống trùng khi nộp bài, giữ nguyên qua các lần thử lại và F5
+  flagged?: string[] // câu đánh dấu xem lại
   savedAt: number
 }
 

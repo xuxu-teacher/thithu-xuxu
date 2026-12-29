@@ -12,6 +12,10 @@ import ExamPointsSummary from '../components/ExamPointsSummary'
 import { DEFAULT_POINTS, hasEssay, pointsByPart } from '../utils/examParts'
 import { ACCEPT_EXAM_FILE, ExamFileKind, generateExamPdf, isAcceptedExamFile, uploadExamFile } from '../utils/examPdf'
 
+import ExamSettingsForm from '../components/ExamSettingsForm'
+import { DEFAULT_SETTINGS, ExamSettings, saveExamSettings } from '../utils/examSettings'
+import { confirmExamOnlyFile } from '../utils/checkExamOnlyFile'
+
 type ExamFormat = 'three_part' | 'four_part'
 
 interface DraftQuestion extends DraftQuestionData {}
@@ -55,6 +59,7 @@ export default function TeacherExamCreate() {
   const [autoGen, setAutoGen] = useState<Record<ExamFileKind, boolean>>({ source: true, solution: true })
   const [attachErr, setAttachErr] = useState<string | null>(null)
   const [saveStep, setSaveStep] = useState<string | null>(null)
+  const [settings, setSettings] = useState<ExamSettings>(DEFAULT_SETTINGS)
   const fourPart = format === 'four_part'
 
   // Lớp khối 10, 11 -> mặc định đề 4 phần (nếu không chỉ định qua link)
@@ -254,6 +259,7 @@ export default function TeacherExamCreate() {
       // Tài liệu đính kèm: ưu tiên file cô chọn; không có thì tự tạo PDF từ câu hỏi (nếu bật).
       // Lỗi ở bước này KHÔNG làm hỏng đề đã lưu — cô bổ sung được ở trang Sửa đề.
       const attachWarns: string[] = []
+      const settingsWarn = await saveExamSettings(exam.id, settings)
       const hasExplanations = questions.some((q) => (q.explanation_html || '').trim() !== '')
       for (const kind of ['source', 'solution'] as ExamFileKind[]) {
         const label = kind === 'source' ? 'đề thi' : 'lời giải chi tiết'
@@ -276,6 +282,8 @@ export default function TeacherExamCreate() {
       }
       if (attachWarns.length)
         alert('Đề đã lưu. ' + attachWarns.join('\n') + '\nVào "Sửa đề" → mục "Tài liệu đính kèm" để bổ sung.')
+
+      if (settingsWarn) alert('Đề đã lưu. ' + settingsWarn)
 
       navigate(`/teacher/classes/${classId}`)
     } catch (err: any) {
@@ -440,6 +448,8 @@ export default function TeacherExamCreate() {
           </label>
         </div>
 
+        <ExamSettingsForm value={settings} onChange={setSettings} hasEssay={fourPart} />
+
         <div className="card">
           <h2>2. Tải đề thi từ file Word</h2>
           <p style={{ fontSize: 13 }}>
@@ -460,11 +470,11 @@ export default function TeacherExamCreate() {
           {parsing && <p>Đang xử lý file...</p>}
           {parseNotice && <div className="explanation">{parseNotice}</div>}
           <div className="explanation" style={{ marginTop: 8 }}>
-            <b>Tài liệu đính kèm cho học sinh (chỉ mở sau khi nộp bài):</b>
+            <b>Tài liệu đính kèm cho học sinh (tải được khi đề mở đáp án):</b>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 6 }}>
               {(['source', 'solution'] as ExamFileKind[]).map((kind) => {
                 const f = attach[kind]
-                const label = kind === 'source' ? 'Ô 1 · File Đề thi' : 'Ô 2 · File Lời giải chi tiết'
+                const label = kind === 'source' ? 'Ô 1 · File chỉ đề (không đáp án)' : 'Ô 2 · File Lời giải chi tiết'
                 return (
                   <div key={kind} style={{ flex: '1 1 260px', border: '1px solid var(--border, #e5e7eb)', borderRadius: 8, padding: 8 }}>
                     <div style={{ fontWeight: 700 }}>{kind === 'source' ? '📄' : '📘'} {label} (PDF/Word)</div>
@@ -485,12 +495,13 @@ export default function TeacherExamCreate() {
                         <input
                           type="file"
                           accept={ACCEPT_EXAM_FILE}
-                          onChange={(e) => {
+                          onChange={async (e) => {
                             const file = e.target.files?.[0]
                             e.target.value = ''
                             if (!file) return
                             if (!isAcceptedExamFile(file)) return setAttachErr('Chỉ nhận file .pdf, .docx hoặc .doc')
                             setAttachErr(null)
+                            if (kind === 'source' && !(await confirmExamOnlyFile(file))) return
                             setAttach((a) => ({ ...a, [kind]: file }))
                           }}
                         />

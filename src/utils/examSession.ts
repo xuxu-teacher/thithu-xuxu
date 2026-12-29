@@ -20,6 +20,12 @@ export interface AttemptInfo {
   server_now: string
   has_essay: boolean
   content_version?: number
+  // Cấu hình thi (nang_cap_2026_12_29.sql); cơ sở dữ liệu cũ không trả các mục này
+  shuffle_questions?: boolean
+  shuffle_options?: boolean
+  require_fullscreen?: boolean
+  max_violations?: number
+  tab_switch_count?: number
 }
 
 export type EnterResult =
@@ -53,6 +59,30 @@ export async function enterExam(examId: string, studentId: string, onRetry?: OnR
   const att = await callRpc<AttemptInfo[]>('get_my_attempt', args, { onRetry })
   if (att.error) return fail(att.error)
   return check(att.data?.[0])
+}
+
+// ---------- NỘP BÀI ----------
+export interface SubmitReceipt {
+  duplicate: boolean // máy chủ đã ghi nhận bài từ trước lần gọi này
+  same_key: boolean // false: lần ghi nhận đó đến từ thiết bị hoặc tab khác
+}
+
+/** Nộp bài kèm khóa chống trùng. Lỗi mạng, 429, 5xx: thử lại sau 2s, 4s, 8s, 16s, 32s (lệch ngẫu nhiên). */
+export async function submitExam(
+  examId: string,
+  studentId: string,
+  answers: Record<string, StudentAnswer>,
+  key: string,
+  tabSwitches: number,
+  onRetry?: OnRetry,
+): Promise<{ receipt: SubmitReceipt | null; error: CallError | null }> {
+  const args = { p_exam_id: examId, p_student_id: studentId, p_answers: answers, p_tab_switch_count: tabSwitches }
+  const opts = { onRetry, baseDelayMs: 2000 }
+  const r = await callRpc<SubmitReceipt>('submit_exam', { ...args, p_idempotency_key: key }, opts)
+  if (!r.error) return { receipt: r.data, error: null }
+  if (!isMissingFunction(r.error)) return { receipt: null, error: r.error }
+  const old = await callRpc<number>('submit_attempt', args, opts)
+  return old.error ? { receipt: null, error: old.error } : { receipt: { duplicate: false, same_key: true }, error: null }
 }
 
 // ---------- NỘI DUNG ĐỀ ----------
@@ -102,6 +132,7 @@ export interface ExamResult {
   filesError: string | null
   solutionsOpen: boolean // false: chưa tới giờ đóng cổng -> chưa cho xem đáp án/lời giải
   solutionsOpenAt: string | null
+  shuffled: boolean // đề có đảo câu/phương án -> trang kết quả (theo đề gốc) khác thứ tự lúc làm
 }
 
 export async function fetchAttempt(examId: string, studentId: string): Promise<AttemptView | null> {
@@ -123,11 +154,12 @@ export async function fetchExamResult(
     files: ExamFilesForStudent | null
     solutions_open?: boolean
     solutions_open_at?: string | null
+    shuffled?: boolean
   } | null>('get_exam_result', args, { onRetry })
 
   if (!r.error) {
     if (!r.data) return { result: null, error: { message: 'Không tìm thấy đề thi.', status: 404, transient: false } }
-    const { title, scoring_method, content_version, attempt, files, solutions_open, solutions_open_at } = r.data
+    const { title, scoring_method, content_version, attempt, files, solutions_open, solutions_open_at, shuffled } = r.data
     return {
       result: {
         title,
@@ -139,6 +171,7 @@ export async function fetchExamResult(
         filesError: null,
         solutionsOpen: solutions_open ?? true,
         solutionsOpenAt: solutions_open_at ?? null,
+        shuffled: !!shuffled,
       },
       error: null,
     }
@@ -164,6 +197,7 @@ export async function fetchExamResult(
       filesError: f.error,
       solutionsOpen: !closeAt || Date.now() >= new Date(closeAt).getTime(),
       solutionsOpenAt: closeAt,
+      shuffled: false,
     },
     error: null,
   }

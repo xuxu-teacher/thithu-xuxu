@@ -7,7 +7,7 @@ interface Props {
   solutionUrl: string | null
   error?: string | null
   compact?: boolean
-  /** Chú thích dưới nút Lời giải khi chưa có link (VD chưa tới giờ mở lời giải) */
+  /** Chú thích dưới 2 nút khi chưa có link (VD chưa tới giờ mở đáp án) */
   solutionNote?: string
   /** Đề cũ chưa đính kèm file đề: nút thay thế (VD tự tạo PDF từ câu hỏi trên web) */
   fallback?: { label: string; busy: boolean; onClick: () => void }
@@ -52,7 +52,7 @@ export default function ExamFileButtons({ title, sourceUrl, solutionUrl, error, 
   return (
     <div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-        {btn('source', sourceUrl, '📄 Tải file Đề thi')}
+        {btn('source', sourceUrl, '📄 Tải đề gốc (chỉ đề)', solutionNote)}
         {btn('solution', solutionUrl, '📘 Tải file Lời giải chi tiết', solutionNote)}
         {fallback && (
           <button type="button" className="btn secondary" style={{ fontSize: fs }} disabled={fallback.busy} onClick={fallback.onClick}>

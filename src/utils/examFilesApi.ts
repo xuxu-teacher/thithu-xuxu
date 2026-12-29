@@ -4,6 +4,7 @@ import { isMissingFunction } from './net'
 export interface ExamFileUrls {
   source: string | null
   solution: string | null
+  opened?: boolean // đã tới lúc xem đáp án (undefined: cơ sở dữ liệu bản cũ)
 }
 
 /**
@@ -42,8 +43,8 @@ export async function fetchSubmittedExamFiles(
   const map: Record<string, ExamFileUrls> = {}
   const { data, error } = await supabase.rpc('list_submitted_exam_files', args)
   if (!error) {
-    for (const f of (data as { exam_id: string; source_url: string | null; solution_url: string | null }[]) || [])
-      map[f.exam_id] = { source: f.source_url, solution: f.solution_url }
+    for (const f of (data as { exam_id: string; source_url: string | null; solution_url: string | null; opened?: boolean }[]) || [])
+      map[f.exam_id] = { source: f.source_url, solution: f.solution_url, opened: f.opened }
     return { map, error: null }
   }
   console.error('list_submitted_exam_files', error)

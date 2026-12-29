@@ -58,6 +58,12 @@ export interface Exam {
   solution_pdf_url?: string | null // link file LỜI GIẢI CHI TIẾT (PDF/Word) — HS chỉ nhận sau khi nộp
   solution_pdf_path?: string | null
   solution_pdf_generated?: boolean
+  // Xem đáp án & chống gian lận (supabase/nang_cap_2026_12_29.sql)
+  answer_reveal_mode?: 'IMMEDIATE_AFTER_SUBMIT' | 'AFTER_EXAM_DEADLINE'
+  shuffle_questions?: boolean
+  shuffle_options?: boolean
+  require_fullscreen?: boolean
+  max_violations?: number
 }
 
 /** Kết quả RPC get_exam_files: URL luôn null khi học sinh chưa nộp bài. */

@@ -13,6 +13,9 @@ import { DEFAULT_POINTS, hasEssay } from '../utils/examParts'
 import ExamPdfPanel, { EMPTY_FILE, ExamFilesState } from '../components/ExamPdfPanel'
 import { ExamFileKind, generateExamPdf, uploadExamFile } from '../utils/examPdf'
 
+import ExamSettingsForm from '../components/ExamSettingsForm'
+import { DEFAULT_SETTINGS, ExamSettings, saveExamSettings, settingsOf } from '../utils/examSettings'
+
 interface DraftQuestion extends DraftQuestionData {
   dbId: string | null // id thật trong bảng questions nếu là câu đã có sẵn — null nếu là câu mới thêm khi sửa
 }
@@ -63,6 +66,7 @@ export default function TeacherExamEdit() {
   const [graceMinutes, setGraceMinutes] = useState(10)
   const [files, setFiles] = useState<ExamFilesState>({ source: EMPTY_FILE, solution: EMPTY_FILE })
   const [saveStep, setSaveStep] = useState<string | null>(null)
+  const [settings, setSettings] = useState<ExamSettings>(DEFAULT_SETTINGS)
   const examHasEssay = hasEssay(questions)
 
   useEffect(() => {
@@ -114,6 +118,7 @@ export default function TeacherExamEdit() {
         setScoringMethod((e as Exam).scoring_method)
         setRequiresPrev((e as Exam).requires_previous_wave)
         setGraceMinutes((e as Exam).essay_grace_minutes ?? 10)
+        setSettings(settingsOf(e as Exam))
         setFiles({
           source: {
             url: (e as Exam).source_pdf_url ?? null,
@@ -279,6 +284,8 @@ export default function TeacherExamEdit() {
       }
 
       const warns: string[] = []
+      const settingsWarn = await saveExamSettings(examId!, settings)
+      if (settingsWarn) warns.push(settingsWarn)
       // Chấm lại bài ĐÃ nộp theo đáp án/điểm/cách chấm mới (trước đây điểm cũ giữ nguyên -> lệch với lời giải hiển thị).
       setSaveStep('Đang chấm lại các bài đã nộp...')
       const { data: regraded, error: rgErr } = await supabase.rpc('regrade_exam', { p_exam_id: examId })
@@ -452,6 +459,8 @@ export default function TeacherExamEdit() {
               Muốn đổi giờ mở/đóng cổng thi? Vào trang "Kết quả" của đề này để chỉnh (có thể đổi bất cứ lúc nào).
             </p>
           </div>
+
+          <ExamSettingsForm value={settings} onChange={setSettings} hasEssay={examHasEssay} />
 
           <div className="card">
             <h2>Thêm câu hỏi mới từ file Word (tùy chọn)</h2>

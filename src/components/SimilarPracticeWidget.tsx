@@ -1,13 +1,22 @@
 import { useState } from 'react'
 import { Question, MCQOption, TrueFalseOption } from '../types'
-import { generateSimilarQuestions, SimilarVariant } from '../utils/generateSimilar'
+import { SimilarVariant, fetchSimilarForStudent } from '../utils/generateSimilar'
+import { scoreQuestion } from '../utils/scoring'
 import MathRenderer from './MathRenderer'
 
 export default function SimilarPracticeWidget({
   original,
+  examId,
+  studentId,
+  highlight,
 }: {
-  original: Pick<Question, 'part' | 'content_html' | 'options' | 'correct_answer' | 'explanation_html'>
+  original: Pick<Question, 'id' | 'part'>
+  examId: string
+  studentId: string
+  /** Câu làm sai: nút nổi bật hơn */
+  highlight?: boolean
 }) {
+  const [seen, setSeen] = useState<string[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [variant, setVariant] = useState<SimilarVariant | null>(null)
@@ -25,10 +34,11 @@ export default function SimilarPracticeWidget({
     setTfPick({})
     setSaPick('')
     try {
-      const [v] = await generateSimilarQuestions([original])
-      setVariant(v)
-    } catch (err: any) {
-      setError(err.message || 'Không tạo được câu tương tự, thử lại sau.')
+      const r = await fetchSimilarForStudent(examId, studentId, original.id, seen)
+      if (r.id) setSeen((s) => [...s, r.id!])
+      setVariant(r.variant)
+    } catch (err) {
+      setError((err as Error).message)
     } finally {
       setLoading(false)
     }
@@ -37,8 +47,8 @@ export default function SimilarPracticeWidget({
   if (!variant) {
     return (
       <div style={{ marginTop: 8 }}>
-        <button type="button" className="btn secondary" onClick={generate} disabled={loading}>
-          {loading ? 'Đang tạo câu tương tự...' : '🔁 Luyện câu tương tự (đổi số)'}
+        <button type="button" className={highlight ? 'btn' : 'btn secondary'} onClick={generate} disabled={loading}>
+          {loading ? 'Đang tạo câu tương tự...' : '🔁 Sinh câu tương tự'}
         </button>
         {error && (
           <p style={{ color: 'var(--danger)', fontSize: 12.5, marginTop: 6 }}>
@@ -50,7 +60,10 @@ export default function SimilarPracticeWidget({
   }
 
   const isCorrectMcq = mcqPick === variant.correct_answer
-  const isCorrectSa = saPick.trim().toLowerCase() === (variant.correct_answer || '').trim().toLowerCase()
+  // Chấm như bài thi thật: 1,5 = 1.5 = 3/2
+  const isCorrectSa =
+    original.part === 'short_answer' &&
+    scoreQuestion({ ...variant, part: 'short_answer', points: 1 } as unknown as Question, saPick, 'ministry_partial') > 0
 
   return (
     <div className="card" style={{ background: '#f5f8ff', marginTop: 10 }}>
@@ -63,7 +76,7 @@ export default function SimilarPracticeWidget({
 
       {!variant.changed_numbers && (
         <p style={{ fontSize: 12, color: 'var(--muted)' }}>
-          Câu này không có số liệu để đổi (câu lý thuyết) — hiển thị lại nguyên câu gốc.
+          Câu này không có số liệu để đổi nên giữ gần như câu gốc.
         </p>
       )}
 
@@ -139,6 +152,12 @@ export default function SimilarPracticeWidget({
           </button>
           {checked && <span className={`badge ${isCorrectSa ? 'correct' : 'wrong'}`} style={{ marginLeft: 8 }}>{isCorrectSa ? '✓ Đúng' : `✗ Sai — đáp án đúng: ${variant.correct_answer}`}</span>}
         </div>
+      )}
+
+      {original.part === 'essay' && !checked && (
+        <button type="button" className="btn" onClick={() => setChecked(true)}>
+          Xem lời giải
+        </button>
       )}
 
       {checked && variant.explanation_html && (

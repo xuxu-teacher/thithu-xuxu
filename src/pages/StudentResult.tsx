@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { EssayAnswerView, Question, ScoringMethod, StudentAnswer, MCQOption, TrueFalseOption } from '../types'
 import { normalizeMcqKey, scoreQuestion } from '../utils/scoring'
@@ -36,8 +36,9 @@ export default function StudentResult() {
   const [files, setFiles] = useState<{ source: string | null; solution: string | null }>({ source: null, solution: null })
   const [serverSubmitted, setServerSubmitted] = useState(false)
   const [filesErr, setFilesErr] = useState<string | null>(null)
-  const [solutionsOpen, setSolutionsOpen] = useState(true) // false: chưa đóng cổng -> chỉ hiện điểm và bài làm
+  const [solutionsOpen, setSolutionsOpen] = useState(true) // false: chưa tới lúc xem đáp án -> chỉ báo đã nộp
   const [solutionsOpenAt, setSolutionsOpenAt] = useState<string | null>(null)
+  const [shuffled, setShuffled] = useState(false)
   const [examTitle, setExamTitle] = useState('')
   const [genBusy, setGenBusy] = useState<string | null>(null)
 
@@ -115,6 +116,7 @@ export default function StudentResult() {
       setFiles(result.files)
       setSolutionsOpen(result.solutionsOpen)
       setSolutionsOpenAt(result.solutionsOpenAt)
+      setShuffled(result.shuffled)
       setFilesErr(result.filesError ? 'Chưa lấy được file đính kèm (' + result.filesError + ').' : null)
       if (result.attempt?.status !== 'submitted') return
 
@@ -175,13 +177,9 @@ export default function StudentResult() {
       <div className="question-block" key={q.id}>
         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
           <b>{label}</b>
-          {solutionsOpen ? (
-            <span className={`badge ${badgeClass}`}>
-              {round2(got)}/{q.points} điểm
-            </span>
-          ) : (
-            <span className="badge">{q.points} điểm</span>
-          )}
+          <span className={`badge ${badgeClass}`}>
+            {round2(got)}/{q.points} điểm
+          </span>
         </div>
         <MathRenderer html={q.content_html} />
 
@@ -192,12 +190,12 @@ export default function StudentResult() {
                 key={opt.key}
                 className="tf-row"
                 style={{
-                  background: !solutionsOpen ? undefined : opt.key === keyMcq ? '#dcfce7' : opt.key === ansMcq ? '#fee2e2' : undefined,
+                  background: opt.key === keyMcq ? '#dcfce7' : opt.key === ansMcq ? '#fee2e2' : undefined,
                 }}
               >
                 <b>{opt.key}.</b> <MathRenderer html={opt.html} />
                 {opt.key === ansMcq && <span className="badge">Bạn chọn</span>}
-                {solutionsOpen && opt.key === keyMcq && <span className="badge correct">Đáp án đúng</span>}
+                {opt.key === keyMcq && <span className="badge correct">Đáp án đúng</span>}
               </div>
             ))}
           </div>
@@ -215,13 +213,9 @@ export default function StudentResult() {
                   <b>{opt.key})</b> <MathRenderer html={opt.html} />
                   <span style={{ marginLeft: 'auto' }}>
                     Bạn chọn: <b>{studentChoice === undefined ? '(bỏ trống)' : studentChoice ? 'Đúng' : 'Sai'}</b>
-                    {solutionsOpen && (
-                      <>
-                        {' '}
-                        · Đáp án: <b>{correctChoice ? 'Đúng' : 'Sai'}</b>{' '}
-                        <span className={`badge ${isRight ? 'correct' : 'wrong'}`}>{isRight ? '✓' : '✗'}</span>
-                      </>
-                    )}
+                    {' '}
+                    · Đáp án: <b>{correctChoice ? 'Đúng' : 'Sai'}</b>{' '}
+                    <span className={`badge ${isRight ? 'correct' : 'wrong'}`}>{isRight ? '✓' : '✗'}</span>
                   </span>
                 </div>
               )
@@ -232,12 +226,8 @@ export default function StudentResult() {
         {q.part === 'short_answer' && (
           <p>
             Bạn trả lời: <b>{(ans as string) || '(bỏ trống)'}</b>
-            {solutionsOpen && (
-              <>
-                {' '}
-                · Đáp án đúng: <b>{q.correct_answer}</b>
-              </>
-            )}
+            {' '}
+            · Đáp án đúng: <b>{q.correct_answer}</b>
           </p>
         )}
 
@@ -248,7 +238,7 @@ export default function StudentResult() {
           </div>
         )}
 
-        {solutionsOpen && <SimilarPracticeWidget original={q} />}
+        <SimilarPracticeWidget original={q} examId={examId!} studentId={student!.id} highlight={!isFullMark} />
       </div>
     )
   }
@@ -279,9 +269,29 @@ export default function StudentResult() {
             <MathRenderer html={q.explanation_html} />
           </div>
         )}
+        <SimilarPracticeWidget original={q} examId={examId!} studentId={student!.id} highlight={got !== null && got < q.points - 1e-9} />
       </div>
     )
   }
+
+  // Chưa tới giờ mở đáp án: chỉ xác nhận đã nộp (máy chủ cũng không gửi điểm, đáp án, lời giải).
+  if (attempt?.status === 'submitted' && !solutionsOpen)
+    return (
+      <div className="container">
+        <div className="card" style={{ textAlign: 'center', padding: '36px 24px' }}>
+          <div style={{ fontSize: 40 }} aria-hidden="true">✅</div>
+          <h2>Em đã nộp bài thành công</h2>
+          {examTitle && <p>{examTitle}</p>}
+          <p>
+            Điểm, đáp án và lời giải mở
+            {solutionsOpenAt ? <> lúc <b>{new Date(solutionsOpenAt).toLocaleString('vi-VN')}</b></> : ' sau khi đóng cổng thi'}. Em
+            quay lại trang này sau giờ đó nhé.
+          </p>
+          {gradingNote && <p style={{ fontSize: 13.5 }}>{gradingNote}</p>}
+          <Link to="/student/dashboard" className="btn">Về trang chủ</Link>
+        </div>
+      </div>
+    )
 
   return (
     <div className="container">
@@ -308,13 +318,6 @@ export default function StudentResult() {
             )}
           </>
         )}
-        {attempt?.status === 'submitted' && !solutionsOpen && (
-          <div className="explanation">
-            🔒 Đáp án và lời giải sẽ mở
-            {solutionsOpenAt ? <> lúc <b>{new Date(solutionsOpenAt).toLocaleString('vi-VN')}</b></> : ' sau khi đóng cổng thi'}. Em
-            quay lại trang này sau giờ đó để xem nhé.
-          </div>
-        )}
         {gradingNote && <div className="explanation">{gradingNote}</div>}
         {(attempt?.status === 'submitted' || serverSubmitted) && (
           <div className="no-print" style={{ marginTop: 10 }}>
@@ -323,7 +326,6 @@ export default function StudentResult() {
               sourceUrl={files.source}
               solutionUrl={files.solution}
               error={filesErr}
-              solutionNote={solutionsOpen ? undefined : 'Lời giải mở sau khi đóng cổng thi'}
               fallback={
                 !files.source && questions.length > 0
                   ? {
@@ -359,6 +361,9 @@ export default function StudentResult() {
         </div>
       </div>
 
+      {review === 'ok' && shuffled && (
+        <p style={{ fontSize: 13 }}>Câu hỏi và phương án dưới đây xếp theo đề gốc của cô, khác thứ tự lúc em làm bài.</p>
+      )}
       {review === 'loading' && <div className="card">Đang tải bài làm và lời giải chi tiết...</div>}
       {review === 'error' && (
         <div className="card">

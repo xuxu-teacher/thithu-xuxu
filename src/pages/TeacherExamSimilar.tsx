@@ -48,7 +48,7 @@ export default function TeacherExamSimilar() {
 
     setGenerating(true)
     try {
-      setProgress(`Đang nhờ AI đổi số cho ${sourceQuestions.length} câu (có thể mất 1-2 phút)...`)
+      setProgress(`Đang nhờ AI đổi số cho ${sourceQuestions.length} câu (mỗi câu khoảng 10–20 giây)...`)
       const variants = await generateSimilarQuestions(
         sourceQuestions.map((q) => ({
           part: q.part,
@@ -57,8 +57,11 @@ export default function TeacherExamSimilar() {
           correct_answer: q.correct_answer ?? null,
           explanation_html: q.explanation_html ?? '',
         })),
+        (done, total) => setProgress(`Đã đổi số ${done}/${total} câu...`),
       )
 
+      const kept = variants.flatMap((v, i) => (v.changed_numbers ? [] : [i + 1]))
+      if (kept.length > 0) alert(`Các câu giữ nguyên như đề gốc (AI chưa đổi được số): ${kept.join(', ')}. Cô sửa tay ở màn hình tiếp theo.`)
       setProgress('Đang tạo đề mới...')
       const { data: newExam, error: examErr } = await supabase
         .from('exams')
