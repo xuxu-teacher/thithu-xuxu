@@ -1,5 +1,6 @@
 import { FormEvent, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import EntryLayout from '../components/EntryLayout'
 import { useAuth } from '../context/AuthContext'
 
 export default function StudentLogin() {
@@ -22,9 +23,9 @@ export default function StudentLogin() {
   }
 
   return (
-    <div className="container" style={{ maxWidth: 420 }}>
-      <div className="card">
-        <h2>Đăng nhập Học sinh</h2>
+    <EntryLayout brand>
+      <div className="card login-card">
+        <h1>Đăng nhập Học sinh</h1>
         <form onSubmit={handleSubmit}>
           <label>Mã lớp</label>
           <input value={classCode} onChange={(e) => setClassCode(e.target.value)} required />
@@ -43,6 +44,6 @@ export default function StudentLogin() {
           </button>
         </form>
       </div>
-    </div>
+    </EntryLayout>
   )
 }

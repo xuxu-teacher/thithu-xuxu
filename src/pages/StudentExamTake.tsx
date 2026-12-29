@@ -1,5 +1,5 @@
 import { SyntheticEvent, useEffect, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { v4 as uuid } from 'uuid'
 import { useAuth } from '../context/AuthContext'
 import { Question, StudentAnswer, TrueFalseOption, MCQOption, EssayImage } from '../types'
@@ -44,6 +44,8 @@ function syncDelay(): number {
 
 export default function StudentExamTake() {
   const { examId } = useParams()
+  // Tên đề do trang Bài thi chuyển sang (còn nguyên khi F5); mở thẳng bằng link thì không có
+  const examTitle = (useLocation().state as { title?: string } | null)?.title
   const { student } = useAuth()
   const navigate = useNavigate()
   const ids = { p_exam_id: examId, p_student_id: student!.id }
@@ -760,14 +762,14 @@ export default function StudentExamTake() {
       <div className="exam-head">
         <div className="exam-head-row">
           <div className="exam-head-text">
-            <b className={phase === 'main' && !forced && saveState !== 'idle' ? 'wide-only' : undefined}>
+            <b className={`exam-title ${phase === 'main' && !forced && saveState !== 'idle' ? 'wide-only' : ''}`}>
               {forced
                 ? 'Đã khóa bài'
                 : phase === 'grace'
                   ? 'Thời gian tải ảnh bài tự luận'
                   : phase === 'ended'
                     ? 'Hết giờ làm bài'
-                    : 'Đang làm bài'}
+                    : examTitle || 'Đang làm bài'}
             </b>
             {phase === 'main' && saveState !== 'idle' && (
               <div className={`save-chip ${saveState}`} role="status">
@@ -782,21 +784,24 @@ export default function StudentExamTake() {
               </button>
             )}
             <span className={`timer ${isUrgent ? 'urgent' : ''}`}>⏱ {clock}</span>
+            <button type="button" className="btn accent exam-submit" onClick={handleSubmitClick} disabled={submitting}>
+              {submitting ? 'Đang nộp...' : 'Nộp bài'}
+            </button>
           </div>
         </div>
         {submitNote && (
-          <p role="status" style={{ color: 'var(--danger)' }}>
+          <p role="status" className="exam-alert">
             ⏳ {submitNote}
           </p>
         )}
         {phase === 'grace' && (
-          <p style={{ color: 'var(--danger)' }}>
+          <p className="exam-alert">
             Đã hết giờ làm bài, Phần I, II, III đã khóa. Em chỉ còn thời gian này để chụp/tải ảnh bài làm Phần IV rồi bấm
             "Nộp bài". Hết giờ hệ thống tự nộp.
           </p>
         )}
         {tabSwitchCount > 0 && phase === 'main' && (
-          <p style={{ color: 'var(--danger)' }}>
+          <p className="exam-alert">
             ⚠ Đã rời màn hình làm bài {tabSwitchCount}
             {rules.maxViolations > 0 && !hasEssay ? `/${rules.maxViolations}` : ''} lần.
           </p>

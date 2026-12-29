@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext'
 import { EssayAnswerView, Question, ScoringMethod, StudentAnswer, MCQOption, TrueFalseOption } from '../types'
 import { normalizeMcqKey, scoreQuestion } from '../utils/scoring'
 import { downloadPdfFromUrl } from '../utils/fileDownload'
+import PageHeader from '../components/PageHeader'
 import ExamFileButtons from '../components/ExamFileButtons'
 import MathRenderer from '../components/MathRenderer'
 import SimilarPracticeWidget from '../components/SimilarPracticeWidget'
@@ -162,6 +163,19 @@ export default function StudentResult() {
   const essayByQ = new Map(essays.map((e) => [e.question_id, e]))
   const essayWaiting = essays.some((e) => e.status !== 'graded')
 
+  // Thống kê Phần I–III: đúng / đúng một phần (câu đúng-sai) / sai / bỏ qua
+  const tally = { right: 0, partial: 0, wrong: 0, blank: 0 }
+  for (const q of questions) {
+    if (q.part === 'essay') continue
+    const a = answers[q.id]
+    const empty = a && typeof a === 'object' ? Object.keys(a).length === 0 : !String(a ?? '').trim()
+    const got = scoreQuestion(q, a, scoringMethod)
+    if (empty) tally.blank++
+    else if (got >= q.points - 1e-9) tally.right++
+    else if (got <= 1e-9) tally.wrong++
+    else tally.partial++
+  }
+
   function renderObjective(q: Question, label: string) {
     const ans = answers[q.id]
     const got = scoreQuestion(q, ans, scoringMethod)
@@ -190,7 +204,7 @@ export default function StudentResult() {
                 key={opt.key}
                 className="tf-row"
                 style={{
-                  background: opt.key === keyMcq ? '#dcfce7' : opt.key === ansMcq ? '#fee2e2' : undefined,
+                  background: opt.key === keyMcq ? 'var(--success-light)' : opt.key === ansMcq ? 'var(--danger-light)' : undefined,
                 }}
               >
                 <b>{opt.key}.</b> <MathRenderer html={opt.html} />
@@ -295,29 +309,36 @@ export default function StudentResult() {
 
   return (
     <div className="container">
-      <div className="card">
-        <h2>Kết quả bài thi</h2>
-        {attempt?.status !== 'submitted' ? (
-          <p>Bạn chưa nộp bài thi này.</p>
-        ) : (
-          <>
-            <p style={{ fontSize: 22, margin: '0 0 6px' }}>
-              Điểm của bạn: <b>{score ?? '-'}</b>
-              {maxPoints > 0 && Math.abs(maxPoints - 10) > 1e-9 && <span style={{ fontSize: 15 }}> / {maxPoints}</span>}
-              {essayExam && essayWaiting && <span style={{ fontSize: 14, color: 'var(--warn)' }}> (điểm tạm)</span>}
+      <PageHeader back={[{ to: '/student/dashboard', label: 'Bài thi' }]} title={examTitle ? `Kết quả: ${examTitle}` : 'Kết quả bài thi'} />
+
+      {attempt?.status === 'submitted' && (
+        <section className="score-hero" aria-label="Điểm bài thi">
+          <div>
+            <p>Điểm của em{essayExam && essayWaiting ? ' (điểm tạm)' : ''}</p>
+            <div className="score-number">
+              {score ?? '-'}
+              {maxPoints > 0 && <small>/{maxPoints}</small>}
+            </div>
+          </div>
+          {review === 'ok' && (
+            <dl>
+              <div><dt>Câu đúng</dt><dd>{tally.right}</dd></div>
+              {tally.partial > 0 && <div><dt>Đúng một phần</dt><dd>{tally.partial}</dd></div>}
+              <div><dt>Câu sai</dt><dd>{tally.wrong}</dd></div>
+              <div><dt>Bỏ qua</dt><dd>{tally.blank}</dd></div>
+            </dl>
+          )}
+          {essayExam && (
+            <p className="score-note">
+              Phần I–III (trắc nghiệm): <b>{attempt.objective_score ?? '-'}</b>. Phần IV (tự luận): <b>{attempt.essay_score ?? 0}</b>.
+              Phần IV do AI chấm, giáo viên có thể điều chỉnh và tổng điểm sẽ tự cập nhật.
             </p>
-            {essayExam && (
-              <p style={{ fontSize: 13.5 }}>
-                Phần I–III (trắc nghiệm): <b>{attempt.objective_score ?? '-'}</b> · Phần IV (tự luận):{' '}
-                <b>{attempt.essay_score ?? 0}</b>
-                <br />
-                <span style={{ color: 'var(--muted)' }}>
-                  Điểm Phần IV do AI chấm, giáo viên có thể điều chỉnh — tổng điểm sẽ tự cập nhật.
-                </span>
-              </p>
-            )}
-          </>
-        )}
+          )}
+        </section>
+      )}
+
+      <div className="card">
+        {attempt?.status !== 'submitted' && <p>Em chưa nộp bài thi này.</p>}
         {gradingNote && <div className="explanation">{gradingNote}</div>}
         {(attempt?.status === 'submitted' || serverSubmitted) && (
           <div className="no-print" style={{ marginTop: 10 }}>

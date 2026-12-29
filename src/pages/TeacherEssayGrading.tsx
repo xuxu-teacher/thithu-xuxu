@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import PageHeader from '../components/PageHeader'
 import { supabase } from '../lib/supabaseClient'
 import { EssayAnswerView, Exam } from '../types'
 import MathRenderer from '../components/MathRenderer'
@@ -185,12 +186,9 @@ export default function TeacherEssayGrading() {
 
   return (
     <div className="container">
-      <div style={{ display: 'flex', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
-        <Link to={`/teacher/exams/${examId}/results`} className="btn secondary">← Về trang kết quả</Link>
-      </div>
+      <PageHeader back={[{ to: `/teacher/exams/${examId}/results`, label: 'Kết quả đề thi' }]} title={`Chấm tự luận: ${exam.title}`} />
 
       <div className="card">
-        <h2>✍️ Chấm tự luận — {exam.title}</h2>
         {questions.length === 0 ? (
           <p>Đề này không có câu tự luận (Phần IV).</p>
         ) : (

@@ -1,4 +1,5 @@
 import { ChangeEvent, useMemo, useState } from 'react'
+import PageHeader from '../components/PageHeader'
 import { extractPdfText } from '../utils/pdfText'
 import { PartNo, splitQuestions } from '../utils/questionSplitter'
 import { AiMeta, ClassifiedItem, classifyExam } from '../utils/aiClassify'
@@ -216,13 +217,14 @@ export default function TeacherAssignId() {
 
   return (
     <div className="container" style={{ maxWidth: 1180 }}>
-      <div className="card">
-        <h2>Gán ID6 cho đề thi</h2>
+      <PageHeader back={[{ to: '/teacher/dashboard', label: 'Bảng điều khiển' }]} title="Gán ID6 cho đề thi">
         <p>
           Tải file PDF đề có lời giải (hoặc 2 file: đề trước, lời giải sau). AI đọc từng câu, chọn dạng theo bảng chia dạng ID6;
           cô rà lại bảng kết quả rồi tải file Word. File Word trùng tên với file PDF đầu tiên.
         </p>
+      </PageHeader>
 
+      <div className="card">
         <label>File PDF</label>
         <input type="file" accept="application/pdf,.pdf" multiple onChange={onPickFiles} disabled={busy} />
         {files.length > 0 && (

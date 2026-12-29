@@ -1,5 +1,6 @@
 import { ChangeEvent, Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import PageHeader from '../components/PageHeader'
 import * as XLSX from 'xlsx'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
@@ -198,8 +199,7 @@ export default function TeacherPaperGradingDetail() {
 
   return (
     <div className="container" style={{ maxWidth: 1200 }}>
-      <Link to="/teacher/paper-grading">← Danh sách đợt chấm</Link>
-      <h1 style={{ marginBottom: 4 }}>{batch.title}</h1>
+      <PageHeader back={[{ to: '/teacher/paper-grading', label: 'Danh sách đợt chấm' }]} title={batch.title} />
       <p style={{ color: 'var(--muted)', marginTop: 0 }}>
         Phần 1: {cfg.n1} câu × {cfg.p1}đ · Phần 2: {cfg.n2} câu × {cfg.p2}đ (
         {cfg.tfMethod === 'ministry_partial' ? 'thang Bộ GDĐT' : 'chia đều'}) · Phần 3: {cfg.n3} câu × {cfg.p3}đ

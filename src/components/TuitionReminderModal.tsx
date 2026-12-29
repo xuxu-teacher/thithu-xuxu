@@ -38,7 +38,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const overlayStyle: CSSProperties = {
   position: 'fixed',
   inset: 0,
-  background: 'rgba(30, 21, 51, 0.55)',
+  background: 'rgba(15, 44, 61, 0.55)',
   zIndex: 1000,
   display: 'flex',
   alignItems: 'flex-start',

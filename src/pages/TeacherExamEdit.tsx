@@ -1,5 +1,6 @@
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import PageHeader from '../components/PageHeader'
 import { v4 as uuid } from 'uuid'
 import { supabase } from '../lib/supabaseClient'
 import { parseWordExam, DraftQuestionData } from '../utils/docxParser'
@@ -329,26 +330,31 @@ export default function TeacherExamEdit() {
 
   return (
     <div className="container">
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
-        <Link to={`/teacher/exams/${examId}/results`} className="btn secondary">← Về trang kết quả</Link>
-        {questions.length > 0 && (
-          <button type="button" className="btn accent" onClick={() => setPreviewMode((v) => !v)}>
-            {previewMode ? '✏️ Quay lại chỉnh sửa' : '👁 Xem trước toàn bộ đề'}
-          </button>
-        )}
-        {questions.length > 0 && (
-          <Link to={`/teacher/exams/${examId}/similar`} className="btn secondary">
-            🔁 Sinh đề tương tự (đổi số)
-          </Link>
-        )}
-        {questions.length > 0 && (
-          <button type="button" className="btn secondary" onClick={handleExportWord} disabled={exporting}>
-            {exporting ? '⏳ Đang xuất...' : '⬇ Xuất file Word (công thức thật)'}
-          </button>
-        )}
-      </div>
+      <PageHeader
+        back={[{ to: `/teacher/exams/${examId}/results`, label: 'Kết quả đề thi' }]}
+        title={`Sửa đề: ${exam.title}`}
+        actions={
+          <>
+            {questions.length > 0 && (
+              <button type="button" className="btn accent" onClick={() => setPreviewMode((v) => !v)}>
+                {previewMode ? '✏️ Quay lại chỉnh sửa' : '👁 Xem trước toàn bộ đề'}
+              </button>
+            )}
+            {questions.length > 0 && (
+              <Link to={`/teacher/exams/${examId}/similar`} className="btn secondary">
+                🔁 Sinh đề tương tự (đổi số)
+              </Link>
+            )}
+            {questions.length > 0 && (
+              <button type="button" className="btn secondary" onClick={handleExportWord} disabled={exporting}>
+                {exporting ? '⏳ Đang xuất...' : '⬇ Xuất file Word (công thức thật)'}
+              </button>
+            )}
+          </>
+        }
+      />
 
-      <div className="card" style={{ background: 'var(--warn-light)', borderColor: '#fde68a' }}>
+      <div className="card" style={{ background: 'var(--warn-light)', borderColor: 'var(--accent)' }}>
         <p style={{ margin: 0, fontSize: 13 }}>
           ⚠️ Đề thi này đang (hoặc đã) mở cho học sinh. Sửa nội dung câu hỏi/đáp án ở đây sẽ ảnh hưởng ngay cho học
           sinh CHƯA làm bài. Với học sinh ĐÃ nộp bài, khi bấm "Lưu thay đổi" hệ thống <b>tự chấm lại</b> Phần I–III theo
@@ -527,7 +533,7 @@ export default function TeacherExamEdit() {
                     }}
                   />
                 </label>
-                <div className="card" style={{ background: '#fafbfe' }}>
+                <div className="card" style={{ background: 'var(--soft)' }}>
                   <MathRenderer light html={q.content_html} block />
                 </div>
 

@@ -44,6 +44,34 @@ export default function ExamQuestionNav({
   }, [])
 
   const all = groups.flatMap((g) => g.items)
+
+  // Câu đang xem: câu cuối cùng đã cuộn qua 1/3 trên của màn hình
+  const [current, setCurrent] = useState<string | null>(null)
+  const ids = all.map((i) => i.id).join(',')
+  useEffect(() => {
+    let frame = 0
+    const update = () => {
+      frame = 0
+      const list = ids.split(',')
+      let found = list[0]
+      for (const id of list) {
+        const el = document.getElementById(`cau-${id}`)
+        if (!el || el.getBoundingClientRect().top > window.innerHeight / 3) break
+        found = id
+      }
+      setCurrent(found)
+    }
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(update)
+    }
+    update()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      cancelAnimationFrame(frame)
+    }
+  }, [ids])
+
   const done = all.filter((i) => i.status === 'done').length
   const flagged = all.filter((i) => i.flagged).length
 
@@ -63,7 +91,7 @@ export default function ExamQuestionNav({
           Đã làm <b>{done}/{all.length}</b>
           {flagged > 0 && <> · 🚩 {flagged}</>}
         </span>
-        <button type="button" className="btn" onClick={onSubmit} disabled={submitting}>
+        <button type="button" className="btn accent exam-nav-submit" onClick={onSubmit} disabled={submitting}>
           {submitting ? 'Đang nộp...' : 'Nộp bài'}
         </button>
       </div>
@@ -76,7 +104,8 @@ export default function ExamQuestionNav({
                 <button
                   type="button"
                   key={i.id}
-                  className={`exam-nav-item ${i.status} ${i.flagged ? 'flagged' : ''}`}
+                  className={`exam-nav-item ${i.status} ${i.flagged ? 'flagged' : ''} ${i.id === current ? 'current' : ''}`}
+                  aria-current={i.id === current ? 'true' : undefined}
                   aria-label={`Câu ${i.no}, ${STATUS_TEXT[i.status]}${i.flagged ? ', đánh dấu xem lại' : ''}`}
                   onClick={() => {
                     setOpen(false)
@@ -94,6 +123,7 @@ export default function ExamQuestionNav({
           <span><i className="partial" /> Chưa đủ ý</span>
           <span><i /> Chưa làm</span>
           <span><i className="flagged" /> Xem lại</span>
+          <span><i className="current" /> Đang xem</span>
         </div>
       </div>
     </aside>

@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
+import PageHeader from '../components/PageHeader'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import { generateSimilarQuestions } from '../utils/generateSimilar'
@@ -109,12 +110,7 @@ export default function TeacherExamSimilar() {
 
   return (
     <div className="container">
-      <Link to={`/teacher/exams/${examId}/edit`} className="btn secondary" style={{ marginBottom: 16, display: 'inline-flex' }}>
-        ← Quay lại đề gốc
-      </Link>
-
-      <div className="card">
-        <h2>🔁 Sinh đề tương tự — {sourceExam?.title}</h2>
+      <PageHeader back={[{ to: `/teacher/exams/${examId}/edit`, label: 'Đề gốc' }]} title={`Sinh đề tương tự: ${sourceExam?.title || ''}`}>
         <p style={{ fontSize: 13 }}>
           Tạo một đề thi MỚI, giữ nguyên toàn bộ {sourceQuestions.length} câu hỏi và cấu trúc của đề gốc — AI chỉ đổi
           số liệu (hệ số, dữ kiện) trong từng câu rồi tính lại đáp án đúng. Phù hợp làm đề luyện tập thêm hoặc đề đợt
@@ -124,7 +120,7 @@ export default function TeacherExamSimilar() {
           ⚠️ AI có thể tính sai với câu phức tạp — sau khi tạo xong, hãy rà lại đề ở màn hình chỉnh sửa trước khi mở
           cổng thi cho học sinh.
         </p>
-      </div>
+      </PageHeader>
 
       <form onSubmit={handleGenerate}>
         <div className="card">

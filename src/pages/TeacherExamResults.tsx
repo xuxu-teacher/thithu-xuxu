@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import PageHeader from '../components/PageHeader'
 import { supabase } from '../lib/supabaseClient'
 import { Exam } from '../types'
 
@@ -165,18 +166,11 @@ export default function TeacherExamResults() {
 
   return (
     <div className="container">
-      <div style={{ display: 'flex', gap: 10, marginBottom: 16 }}>
-        <Link to="/teacher/dashboard" className="btn secondary">← Trang chủ giáo viên</Link>
-        <Link to={`/teacher/classes/${exam.class_id}`} className="btn secondary">← Về lớp</Link>
-      </div>
-
-      <div className="card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-          <div>
-            <h2>{exam.title} — Đợt #{exam.wave_number}</h2>
-            <p style={{ fontSize: 13 }}>Tổng điểm đề: {maxPoints} · Đã nộp: {submittedScores.length}/{rows.length}</p>
-          </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <PageHeader
+        back={[{ to: '/teacher/dashboard', label: 'Bảng điều khiển' }, { to: `/teacher/classes/${exam.class_id}`, label: 'Về lớp' }]}
+        title={exam.title}
+        actions={
+          <>
             {essayCount > 0 && (
               <Link to={`/teacher/exams/${examId}/essays`} className="btn accent">
                 ✍️ Chấm tự luận{essayAttention > 0 ? ` (${essayAttention} bài cần xem)` : ''}
@@ -184,9 +178,13 @@ export default function TeacherExamResults() {
             )}
             <Link to={`/teacher/exams/${examId}/edit`} className="btn secondary">✏️ Sửa đề (câu hỏi)</Link>
             <button className="btn danger" onClick={handleDeleteExam}>🗑 Xóa đề thi</button>
-          </div>
-        </div>
+          </>
+        }
+      >
+        <p>Đợt #{exam.wave_number}. Tổng điểm đề: {maxPoints}. Đã nộp: {submittedScores.length}/{rows.length}.</p>
+      </PageHeader>
 
+      <div className="card">
         {!editingSchedule ? (
           <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
             <span className="badge">Mở: {new Date(exam.open_at).toLocaleString('vi-VN')}</span>

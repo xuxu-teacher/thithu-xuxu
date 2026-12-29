@@ -1,5 +1,5 @@
 import { ChangeEvent, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import PageHeader from '../components/PageHeader'
 import { v4 as uuid } from 'uuid'
 import { useAuth } from '../context/AuthContext'
 import { parseWordExam } from '../utils/docxParser'
@@ -137,12 +137,7 @@ export default function TeacherQuestionBankUpload() {
 
   return (
     <div className="container">
-      <Link to="/teacher/dashboard" className="btn secondary" style={{ marginBottom: 16, display: 'inline-flex' }}>
-        ← Trang chủ giáo viên
-      </Link>
-
-      <div className="card">
-        <h2>📚 Kho câu hỏi — Tải đề lên & tự phân loại</h2>
+      <PageHeader back={[{ to: '/teacher/dashboard', label: 'Bảng điều khiển' }]} title="Kho câu hỏi">
         <p style={{ fontSize: 13 }}>
           Tải lên <b>nhiều file Word</b> cùng lúc (đề thi thử của nhiều năm/nhiều trường bạn sưu tầm hoặc tự soạn) —
           hệ thống tự tách câu hỏi, rồi dùng AI tự nhận diện <b>khối lớp</b> (10/11/12 — không cần chọn trước,
@@ -151,7 +146,9 @@ export default function TeacherQuestionBankUpload() {
           kỳ dịch vụ trả phí nào — toàn bộ câu hỏi được lưu ngay trong Supabase (miễn phí) của bạn, càng tải nhiều
           file, kho càng đa dạng.
         </p>
+      </PageHeader>
 
+      <div className="card">
         <label>Chọn nhiều file Word (.docx) — có thể lẫn câu của nhiều khối khác nhau trong cùng 1 file</label>
         <input type="file" accept=".docx" multiple onChange={handleSelectFiles} disabled={processing} />
         {processing && (
@@ -250,7 +247,7 @@ export default function TeacherQuestionBankUpload() {
                     }}
                   />
                 </label>
-                <div className="card" style={{ background: '#fafbfe' }}>
+                <div className="card" style={{ background: 'var(--soft)' }}>
                   <b style={{ fontSize: 11, color: 'var(--muted)' }}>Xem trước:</b>
                   <MathRenderer light html={q.content_html} block />
                 </div>

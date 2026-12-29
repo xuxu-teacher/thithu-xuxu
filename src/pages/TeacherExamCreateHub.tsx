@@ -1,4 +1,5 @@
 import { Link, useParams } from 'react-router-dom'
+import PageHeader from '../components/PageHeader'
 
 // ============================================================
 // "TẠO ĐỀ THI" — điểm vào chung cho 2 cách tạo đề thi CHÍNH THỨC (có đợt
@@ -12,18 +13,13 @@ export default function TeacherExamCreateHub() {
 
   return (
     <div className="container">
-      <Link to={`/teacher/classes/${classId}`} className="btn secondary" style={{ marginBottom: 16, display: 'inline-flex' }}>
-        ← Quay lại lớp
-      </Link>
-
-      <div className="card">
-        <h2>🆕 Tạo đề thi</h2>
+      <PageHeader back={[{ to: `/teacher/classes/${classId}`, label: 'Về lớp' }]} title="Tạo đề thi">
         <p style={{ fontSize: 13 }}>
           Đề thi tạo ở đây là đề thi CHÍNH THỨC — có đợt thi, giờ mở/đóng cổng, hệ thống tự giám sát học sinh
           rời tab lúc làm bài, và có trang thống kê điểm/xếp loại sau khi đóng cổng thi. Chọn 1 trong 2 cách
           bên dưới.
         </p>
-      </div>
+      </PageHeader>
 
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
         <div className="card" style={{ flex: 1, minWidth: 280 }}>
@@ -63,7 +59,7 @@ export default function TeacherExamCreateHub() {
         </div>
       </div>
 
-      <div className="card" style={{ background: '#fafbfe' }}>
+      <div className="card" style={{ background: 'var(--soft)' }}>
         <p style={{ fontSize: 12.5, color: 'var(--muted)', margin: 0 }}>
           💡 Sau khi đóng cổng thi, vào <Link to="/teacher/exams">Ngân hàng đề thi</Link> → "Thống kê" để xem
           điểm, xếp loại, và danh sách học sinh có dấu hiệu rời tab nhiều lần lúc làm bài (nghi vấn gian lận).

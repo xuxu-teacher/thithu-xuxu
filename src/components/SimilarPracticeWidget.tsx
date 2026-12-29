@@ -66,7 +66,7 @@ export default function SimilarPracticeWidget({
     scoreQuestion({ ...variant, part: 'short_answer', points: 1 } as unknown as Question, saPick, 'ministry_partial') > 0
 
   return (
-    <div className="card" style={{ background: '#f5f8ff', marginTop: 10 }}>
+    <div className="card" style={{ background: 'var(--soft)', marginTop: 10 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <b style={{ fontSize: 13 }}>🔁 Câu luyện tương tự</b>
         <button type="button" className="btn secondary" style={{ padding: '4px 10px' }} onClick={generate} disabled={loading}>
@@ -92,7 +92,7 @@ export default function SimilarPracticeWidget({
               <div
                 key={opt.key}
                 className="tf-row"
-                style={{ cursor: checked ? 'default' : 'pointer', background: showRight ? '#dcfce7' : showWrong ? '#fee2e2' : picked ? '#e0e7ff' : undefined }}
+                style={{ cursor: checked ? 'default' : 'pointer', background: showRight ? 'var(--success-light)' : showWrong ? 'var(--danger-light)' : picked ? 'var(--primary-light)' : undefined }}
                 onClick={() => !checked && setMcqPick(opt.key)}
               >
                 <b>{opt.key}.</b> <MathRenderer html={opt.html} />

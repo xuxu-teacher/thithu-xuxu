@@ -1,5 +1,6 @@
 import { ChangeEvent, FormEvent, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
+import PageHeader from '../components/PageHeader'
 import { v4 as uuid } from 'uuid'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
@@ -125,18 +126,13 @@ export default function TeacherPracticeExamCreate() {
 
   return (
     <div className="container">
-      <Link to={`/teacher/classes/${classId}`} className="btn secondary" style={{ marginBottom: 16, display: 'inline-flex' }}>
-        ← Quay lại lớp
-      </Link>
-
-      <div className="card">
-        <h2>📝 Tạo đề thi thử</h2>
+      <PageHeader back={[{ to: `/teacher/classes/${classId}`, label: 'Về lớp' }]} title="Tạo đề thi thử">
         <p style={{ fontSize: 13 }}>
           Tải lên 1 file Word đề có sẵn — học sinh xem trong danh sách lớp và có thể làm{' '}
           <b>không giới hạn số lần</b>, tự chấm điểm ngay khi nộp, không cần giờ mở/đóng cổng, không tính vào
           điểm chính thức. Phù hợp để cho học sinh luyện tập tự do trước khi thi thật.
         </p>
-      </div>
+      </PageHeader>
 
       <form onSubmit={handleSave}>
         <div className="card">
@@ -189,7 +185,7 @@ export default function TeacherPracticeExamCreate() {
                     }}
                   />
                 </label>
-                <div className="card" style={{ background: '#fafbfe' }}>
+                <div className="card" style={{ background: 'var(--soft)' }}>
                   <MathRenderer light html={q.content_html} block />
                 </div>
 

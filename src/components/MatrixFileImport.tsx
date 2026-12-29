@@ -186,7 +186,7 @@ export default function MatrixFileImport({
   }
 
   return (
-    <div style={{ background: '#fafbfe', border: '1px dashed #cbd5e1', borderRadius: 8, padding: 12, marginBottom: 16 }}>
+    <div style={{ background: 'var(--soft)', border: '1px dashed #cbd5e1', borderRadius: 8, padding: 12, marginBottom: 16 }}>
       <p style={{ fontSize: 13, margin: '0 0 8px' }}>
         Đã có sẵn file ma trận đề? Tải lên thay vì gõ tay từng dòng bên dưới (điền đúng 4 cột: Chủ đề, Mức độ, Dạng
         câu, Số câu) — nhận cả file Excel lẫn Word (bảng trong Word).

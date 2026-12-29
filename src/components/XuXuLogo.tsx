@@ -20,8 +20,8 @@ export default function XuXuLogo({ size = 40, className }: Props) {
       <circle cx="50" cy="50" r="48" fill="url(#xuxu-bg)" />
       <defs>
         <linearGradient id="xuxu-bg" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#FBCFE8" />
-          <stop offset="100%" stopColor="#C4B5FD" />
+          <stop offset="0%" stopColor="#FDE9B4" />
+          <stop offset="100%" stopColor="#F7B519" />
         </linearGradient>
       </defs>
 
@@ -58,7 +58,7 @@ export default function XuXuLogo({ size = 40, className }: Props) {
       <path d="M45 62 Q50 67 55 62" stroke="#B45309" strokeWidth="2" fill="none" strokeLinecap="round" />
 
       {/* Cổ áo blazer trẻ trung */}
-      <path d="M32 92 C32 78 40 72 50 72 C60 72 68 78 68 92 Z" fill="#7C3AED" />
+      <path d="M32 92 C32 78 40 72 50 72 C60 72 68 78 68 92 Z" fill="#0E455B" />
       <path d="M42 74 L50 84 L58 74 L54 90 L46 90 Z" fill="#F5F3FF" />
       <circle cx="50" cy="70" r="3" fill="#FBBF24" />
     </svg>

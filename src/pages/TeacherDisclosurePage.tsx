@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import PageHeader from '../components/PageHeader'
 import { v4 as uuid } from 'uuid'
 import { useAuth } from '../context/AuthContext'
 import {
@@ -108,17 +108,14 @@ export default function TeacherDisclosurePage() {
 
   return (
     <div className="container">
-      <Link to="/teacher/dashboard" className="btn secondary" style={{ marginBottom: 16, display: 'inline-flex' }}>
-        ← Trang chủ giáo viên
-      </Link>
-
-      <div className="card">
-        <h2>📋 Kê khai thông tin dạy thêm</h2>
+      <PageHeader back={[{ to: '/teacher/dashboard', label: 'Bảng điều khiển' }]} title="Kê khai thông tin dạy thêm">
         <p style={{ fontSize: 13 }}>
           Nội dung này hiển thị công khai cho học sinh xem (mục tương ứng ở trang học sinh), theo đúng cấu
           trúc "Công khai thông tin về tuyển sinh các khóa học thêm" và "Báo cáo Hiệu trưởng" theo quy định.
         </p>
+      </PageHeader>
 
+      <div className="card">
         <label>Tên hộ kinh doanh / cơ sở dạy thêm</label>
         <input value={form.business_name || ''} onChange={(e) => update({ business_name: e.target.value })} placeholder="VD: HỘ KINH DOANH UYÊN THƠ" />
 

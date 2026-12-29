@@ -66,7 +66,7 @@ export default function QuestionBankStats() {
                       </tr>
                     )
                   })}
-                  <tr style={{ background: '#f5f8ff' }}>
+                  <tr style={{ background: 'var(--soft)' }}>
                     <td>
                       <b>Tổng Khối {grade}</b>
                     </td>

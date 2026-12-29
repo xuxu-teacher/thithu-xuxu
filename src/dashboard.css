@@ -1,0 +1,111 @@
+/* Bảng điều khiển giáo viên và học sinh: chia đôi màn hình bất đối xứng 72/28. */
+.td { display: grid; grid-template-columns: minmax(0, 72fr) minmax(0, 28fr); min-height: calc(100vh - 76px); background: var(--bg); color: var(--text); font-family: Inter, 'Be Vietnam Pro', sans-serif; }
+.td h1, .td h2, .td h3 { font-family: 'Be Vietnam Pro', sans-serif; color: inherit; margin: 0; }
+.td p { margin: 0; color: var(--text-secondary); }
+.td a:hover { text-decoration: none; }
+.td :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.td-side :focus-visible { outline-color: var(--primary); }
+
+.td-main { padding: 36px 40px 56px; min-width: 0; }
+.td-hello { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
+.td-hello p { font-size: 15px; margin-bottom: 4px; }
+.td-hello h1 { font-size: clamp(27px, 3.3vw, 44px); line-height: 1.18; letter-spacing: -0.025em; text-wrap: balance; }
+.td-geo { width: 190px; flex: none; }
+
+.td-search { position: relative; margin: 24px 0 28px; max-width: 620px; color: var(--text-secondary); }
+.td-search > svg { position: absolute; left: 20px; top: 16px; pointer-events: none; }
+.td-search input { margin: 0; height: 52px; padding: 0 20px 0 52px; border: 1px solid var(--border); border-radius: 999px; font-size: 16px; color: var(--text); }
+.td-search input::placeholder { color: #64748b; }
+.td-search input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-light); }
+.td-results { position: absolute; z-index: 15; top: 60px; left: 0; right: 0; background: white; border: 1px solid var(--border); border-radius: 16px; padding: 8px; box-shadow: 0 16px 36px rgba(15, 44, 61, 0.16); max-height: 380px; overflow-y: auto; }
+.td-results a { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-radius: 10px; color: var(--primary); }
+.td-results a:hover, .td-results a:focus-visible { background: var(--primary-light); }
+.td-results svg { flex: none; }
+.td-results span { min-width: 0; }
+.td-results b, .td-results small { display: block; overflow-wrap: anywhere; }
+.td-results b { color: var(--text); font-size: 14.5px; font-weight: 600; }
+.td-results small { color: var(--text-secondary); font-size: 12.5px; font-weight: 400; }
+.td-results p { padding: 10px 12px; font-size: 14px; }
+
+.td-hero { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.td-card { position: relative; overflow: hidden; display: flex; flex-direction: column; align-items: flex-start; text-align: left; min-height: 252px; padding: 24px; border: 0; border-radius: 16px; font: inherit; cursor: pointer; }
+.td-card h2 { font-size: 23px; line-height: 1.25; letter-spacing: -0.015em; margin: 20px 0 6px; }
+.td-card p { font-size: 14.5px; font-weight: 400; line-height: 1.5; max-width: 23ch; margin-bottom: 14px; }
+.td-card-dark { background: var(--primary); color: white; }
+.td-card-dark p { color: #d3e3ea; }
+.td-card-light { background: var(--primary-light); color: var(--text); }
+.td-icon { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 12px; background: var(--accent); color: var(--text); }
+.td-card-light .td-icon { background: var(--primary); color: white; }
+.td-cta { margin-top: auto; padding: 9px 16px; border-radius: 10px; font-size: 14px; font-weight: 600; background: white; color: var(--primary); }
+.td-card-light .td-cta { background: var(--primary); color: white; }
+.td-card-dark:hover .td-cta { background: var(--accent); color: var(--text); }
+.td-card-light:hover .td-cta { background: var(--primary-dark); }
+.td-art { position: absolute; right: 14px; bottom: 10px; width: 138px; }
+
+.td .td-heading { font-size: 20px; margin: 34px 0 14px; }
+.td-tools { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+.td-tools a, .td-tools button { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 18px; background: white; border: 1px solid var(--border); border-radius: 16px; color: var(--primary); font: inherit; text-align: left; cursor: pointer; transition: transform 0.15s; }
+.td-tools a:hover, .td-tools button:hover { transform: translateY(-4px); border-color: var(--primary); }
+.td-tools b, .td-tools small { display: block; }
+.td-tools b { color: var(--text); font-size: 15px; font-weight: 600; }
+.td-tools small { color: var(--text-secondary); font-size: 13px; font-weight: 400; margin-top: 2px; }
+
+.td-side { background: var(--accent); padding: 36px 24px 56px; min-width: 0; }
+.td-side-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 18px; }
+.td-side-head h2 { font-size: 25px; letter-spacing: -0.02em; }
+.td-side-head span { font-weight: 600; font-size: 14.5px; }
+.td-side > p { color: var(--text); }
+.td-side ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.td-class { background: white; border-radius: 16px; padding: 18px; box-shadow: 0 2px 6px rgba(15, 44, 61, 0.1); }
+.td-class h3 { font-size: 17.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.td-class > p { font-size: 14px; margin: 4px 0 14px; }
+.td-class dl { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 8px 0 16px; font-size: 14px; }
+.td-class dl div { display: flex; gap: 6px; min-width: 0; }
+.td-class dt { color: var(--text-secondary); }
+.td-class dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.td-class-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.td-class-actions .btn:first-child { flex: 1 1 100px; }
+
+@media (max-width: 1240px) { .td-tools { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 1080px) {
+  .td { display: block; min-height: 0; }
+  .td-main { padding: 26px 24px 32px; }
+  .td-side { padding: 28px 24px 44px; }
+  .td-side ul { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+}
+@media (max-width: 680px) {
+  .td-main { padding: 20px 16px 28px; }
+  .td-side { padding: 24px 16px 40px; }
+  .td-geo { display: none; }
+  .td-search { margin: 16px 0 20px; }
+  .td-hero { grid-template-columns: 1fr; gap: 14px; }
+  .td-card { min-height: 206px; padding: 20px; }
+  .td-card h2 { margin-top: 14px; font-size: 21px; }
+  .td-art { width: 118px; }
+}
+@media (prefers-reduced-motion: reduce) { .td-tools a, .td-tools button { transition: none; } }
+
+/* Mã lớp: bấm để sao chép */
+.code-chip { border: 0; padding: 2px 9px; border-radius: 8px; background: var(--primary-light); color: var(--primary); font: 600 13.5px Inter, sans-serif; cursor: pointer; overflow-wrap: anywhere; text-align: left; }
+.code-chip:hover { background: #c6dfe8; }
+.td-grade { display: inline-block; padding: 2px 9px; border-radius: 8px; background: #fef3c7; color: #92400e; font-size: 12.5px; font-weight: 700; margin-bottom: 8px; }
+
+/* Bảng điều khiển học sinh */
+.exam-card { padding: 20px; border-radius: 16px; background: white; border: 1px solid var(--border); margin-bottom: 14px; }
+.exam-card h3 { font-size: 18px; line-height: 1.35; overflow-wrap: anywhere; }
+.exam-card .exam-meta { font-size: 14px; margin: 6px 0 14px; }
+.exam-card.is-open { background: var(--primary); border-color: var(--primary); color: white; padding: 24px; }
+.exam-card.is-open h3 { font-size: 22px; }
+.exam-card.is-open .exam-meta { color: #d3e3ea; }
+.exam-card.is-open .btn { background: var(--accent); border-color: var(--accent); color: var(--text); font-size: 15px; min-height: 46px; padding: 8px 22px; }
+.exam-card.is-open .btn:hover { background: #ffc93f; }
+.exam-card.is-missed { border: 2px solid var(--accent); }
+.exam-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.score-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.score-row h3 { font-size: 15px; font-weight: 600; font-family: Inter, sans-serif; }
+.score-row small { color: var(--text-secondary); font-size: 13px; }
+.score-row strong { font: 800 24px var(--font-head); color: var(--primary); }
+.td-side .stat-cards { grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 14px; }
+.td-side .stat-card { border: 0; padding: 14px 10px; }
+.td-side .td-side-title { font-size: 19px; margin: 24px 0 12px; }
+.td-side .bar-chart { height: 120px; }

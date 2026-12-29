@@ -26,7 +26,7 @@ const inputBase: CSSProperties = {
 
 function cellStyle(id: CellId, flags?: Record<CellId, string>, correct?: Record<CellId, boolean>): CSSProperties {
   if (flags?.[id]) return { ...cellBase, background: '#fef3c7', outline: '2px solid #f59e0b', outlineOffset: -2 }
-  if (correct && id in correct) return { ...cellBase, background: correct[id] ? '#dcfce7' : '#fee2e2' }
+  if (correct && id in correct) return { ...cellBase, background: correct[id] ? 'var(--success-light)' : 'var(--danger-light)' }
   return cellBase
 }
 

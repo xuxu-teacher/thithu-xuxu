@@ -1,5 +1,6 @@
 import { FormEvent, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import EntryLayout from '../components/EntryLayout'
 import { supabase } from '../lib/supabaseClient'
 
 export default function TeacherLogin() {
@@ -38,9 +39,9 @@ export default function TeacherLogin() {
   }
 
   return (
-    <div className="container" style={{ maxWidth: 420 }}>
-      <div className="card">
-        <h2>{mode === 'login' ? 'Đăng nhập Giáo viên' : 'Tạo tài khoản Giáo viên'}</h2>
+    <EntryLayout brand>
+      <div className="card login-card">
+        <h1>{mode === 'login' ? 'Đăng nhập Giáo viên' : 'Tạo tài khoản Giáo viên'}</h1>
         <form onSubmit={mode === 'login' ? handleLogin : handleRegister}>
           {mode === 'register' && (
             <>
@@ -81,6 +82,6 @@ export default function TeacherLogin() {
           )}
         </p>
       </div>
-    </div>
+    </EntryLayout>
   )
 }

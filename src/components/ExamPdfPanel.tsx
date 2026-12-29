@@ -117,7 +117,7 @@ function FileSlot({
   }
 
   return (
-    <div style={{ border: '1px solid var(--border, #e5e7eb)', borderRadius: 10, padding: 12, flex: '1 1 300px' }}>
+    <div style={{ border: '1px solid var(--border, var(--border))', borderRadius: 10, padding: 12, flex: '1 1 300px' }}>
       <div style={{ fontWeight: 700 }}>
         {m.icon} {m.label}
       </div>

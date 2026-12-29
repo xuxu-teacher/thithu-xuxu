@@ -12,7 +12,7 @@ interface PreviewQuestion {
 /** Xem đầy đủ 1 câu hỏi giống hệt cách hiển thị thật: đề — phương án — đáp án đúng (tô màu) — lời giải. */
 export default function QuestionFullPreview({ question }: { question: PreviewQuestion }) {
   return (
-    <div className="card" style={{ background: '#fafbfe' }}>
+    <div className="card" style={{ background: 'var(--soft)' }}>
       <MathRenderer html={question.content_html} block />
 
       {question.part === 'mcq' && (
@@ -21,7 +21,7 @@ export default function QuestionFullPreview({ question }: { question: PreviewQue
             <div
               key={opt.key}
               className="tf-row"
-              style={{ background: opt.key === question.correct_answer ? '#dcfce7' : undefined }}
+              style={{ background: opt.key === question.correct_answer ? 'var(--success-light)' : undefined }}
             >
               <b>{opt.key}.</b> <MathRenderer html={opt.html} />
               {opt.key === question.correct_answer && <span className="badge correct" style={{ marginLeft: 'auto' }}>✓ Đáp án đúng</span>}
@@ -33,7 +33,7 @@ export default function QuestionFullPreview({ question }: { question: PreviewQue
       {question.part === 'true_false' && (
         <div>
           {(question.options as TrueFalseOption[] | null)?.map((opt) => (
-            <div key={opt.key} className="tf-row" style={{ background: opt.correct ? '#dcfce7' : '#fee2e2' }}>
+            <div key={opt.key} className="tf-row" style={{ background: opt.correct ? 'var(--success-light)' : 'var(--danger-light)' }}>
               <b>{opt.key})</b> <MathRenderer html={opt.html} />
               <span className={`badge ${opt.correct ? 'correct' : 'wrong'}`} style={{ marginLeft: 'auto' }}>
                 {opt.correct ? 'Đúng' : 'Sai'}

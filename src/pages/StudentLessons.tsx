@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import PageHeader from '../components/PageHeader'
 import { callRpc } from '../utils/net'
 import LoadError from '../components/LoadError'
 import { useAuth } from '../context/AuthContext'
@@ -41,10 +42,9 @@ export default function StudentLessons() {
 
   return (
     <div className="container">
-      <div className="card">
-        <h2>📖 Bài giảng</h2>
+      <PageHeader back={[{ to: '/student/dashboard', label: 'Bài thi' }]} title="Bài giảng">
         <p style={{ fontSize: 13 }}>Toàn bộ bài giảng theo chương do giáo viên của lớp bạn biên soạn.</p>
-      </div>
+      </PageHeader>
 
       {loading && <div className="card">Đang tải...</div>}
 

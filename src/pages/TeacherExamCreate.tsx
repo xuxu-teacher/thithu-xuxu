@@ -1,5 +1,6 @@
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import PageHeader from '../components/PageHeader'
 import { v4 as uuid } from 'uuid'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
@@ -301,14 +302,17 @@ export default function TeacherExamCreate() {
 
   return (
     <div className="container">
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16 }}>
-        <Link to="/teacher/dashboard" className="btn secondary">← Trang chủ giáo viên</Link>
-        {questions.length > 0 && (
+      <PageHeader
+        back={[{ to: '/teacher/dashboard', label: 'Bảng điều khiển' }, { to: `/teacher/classes/${classId}`, label: 'Về lớp' }]}
+        title="Tạo đề từ file Word"
+        actions={
+          questions.length > 0 && (
           <button type="button" className="btn accent" onClick={() => setPreviewMode((v) => !v)}>
             {previewMode ? '✏️ Quay lại chỉnh sửa' : '👁 Xem trước toàn bộ đề'}
           </button>
-        )}
-      </div>
+        )
+        }
+      />
 
       {previewMode ? (
         <div className="card">
@@ -481,7 +485,7 @@ export default function TeacherExamCreate() {
                 const f = attach[kind]
                 const label = kind === 'source' ? 'Ô 1 · File chỉ đề (không đáp án)' : 'Ô 2 · File Lời giải chi tiết'
                 return (
-                  <div key={kind} style={{ flex: '1 1 260px', border: '1px solid var(--border, #e5e7eb)', borderRadius: 8, padding: 8 }}>
+                  <div key={kind} style={{ flex: '1 1 260px', border: '1px solid var(--border, var(--border))', borderRadius: 8, padding: 8 }}>
                     <div style={{ fontWeight: 700 }}>{kind === 'source' ? '📄' : '📘'} {label} (PDF/Word)</div>
                     {f ? (
                       <div style={{ fontSize: 13 }}>
@@ -587,7 +591,7 @@ export default function TeacherExamCreate() {
                   }}
                 />
               </label>
-              <div className="card" style={{ background: '#fafbfe' }}>
+              <div className="card" style={{ background: 'var(--soft)' }}>
                 <MathRenderer light html={q.content_html} block />
               </div>
 

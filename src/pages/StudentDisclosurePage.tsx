@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import PageHeader from '../components/PageHeader'
 import { useAuth } from '../context/AuthContext'
 import { getDisclosureForClass, getScheduleForClass } from '../utils/teacherDisclosure'
 import { TeacherDisclosure, TeacherScheduleRow } from '../types'
@@ -36,13 +36,7 @@ export default function StudentDisclosurePage() {
 
   return (
     <div className="container">
-      <Link to="/student/dashboard" className="btn secondary" style={{ marginBottom: 16, display: 'inline-flex' }}>
-        ← Trang chủ
-      </Link>
-
-      <div className="card">
-        <h2>📋 Kê khai thông tin dạy thêm</h2>
-      </div>
+      <PageHeader back={[{ to: '/student/dashboard', label: 'Bài thi' }]} title="Kê khai thông tin dạy thêm" />
 
       {loading ? (
         <div className="card">Đang tải...</div>

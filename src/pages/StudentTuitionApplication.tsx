@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
+import PageHeader from '../components/PageHeader'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import { getDisclosureForClass } from '../utils/teacherDisclosure'
@@ -100,9 +101,7 @@ export default function StudentTuitionApplication() {
 
   return (
     <div className="container">
-      <Link to="/student/dashboard" className="btn secondary" style={{ marginBottom: 16, display: 'inline-flex' }}>
-        ← Trang chủ
-      </Link>
+      <PageHeader back={[{ to: '/student/dashboard', label: 'Bài thi' }]} title="Đơn xin học thêm" />
 
       <form onSubmit={handleSubmit}>
         <div className="card" style={{ fontFamily: 'Times New Roman, serif' }}>

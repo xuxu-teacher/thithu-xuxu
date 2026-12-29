@@ -1,5 +1,6 @@
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import PageHeader from '../components/PageHeader'
 import * as XLSX from 'xlsx'
 import { supabase } from '../lib/supabaseClient'
 import { ClassRoom, Exam, Student } from '../types'
@@ -280,25 +281,35 @@ export default function TeacherClassDetail() {
 
   const unpaidStudents = students.filter((s) => !s.tuition_paid)
 
+  // Mở từ thẻ "Báo cáo điểm" ở bảng điều khiển: cuộn thẳng tới phần thống kê
+  const ready = !!classRoom
+  useEffect(() => {
+    if (ready && window.location.hash === '#bao-cao') document.getElementById('bao-cao')?.scrollIntoView()
+  }, [ready, students.length]) // danh sách học sinh tải xong sẽ đẩy phần này xuống -> cuộn lại
+
   if (!classRoom) return <div className="container">Đang tải...</div>
 
   return (
     <div className="container">
-      <Link to="/teacher/dashboard" className="btn secondary" style={{ marginBottom: 16, display: 'inline-flex' }}>
-        ← Trang chủ giáo viên
-      </Link>
-
-      <div className="card">
-        <h2>
-          Lớp {classRoom.class_name} — <span className="badge">{classRoom.class_code}</span>
-        </h2>
-        <Link to={`/teacher/classes/${classId}/exams/new-hub`} className="btn">
-          + Tạo đề thi
-        </Link>{' '}
-        <Link to={`/teacher/classes/${classId}/practice/new`} className="btn secondary">
-          📝 Tạo đề thi thử
-        </Link>
-      </div>
+      <PageHeader
+        back={[{ to: '/teacher/dashboard', label: 'Bảng điều khiển' }]}
+        title={classRoom.class_name}
+        actions={
+          <>
+            <Link to={`/teacher/classes/${classId}/practice/new`} className="btn secondary">
+              Tạo đề thi thử
+            </Link>
+            <Link to={`/teacher/classes/${classId}/exams/new-hub`} className="btn">
+              + Thêm đề thi
+            </Link>
+          </>
+        }
+      >
+        <p>
+          Mã lớp <span className="badge">{classRoom.class_code}</span>{' '}
+          {classRoom.grade && <span className="badge warn">Khối {classRoom.grade}</span>}
+        </p>
+      </PageHeader>
 
       <div className="card">
         <h3>📢 Công khai thông tin dạy thêm</h3>
@@ -320,7 +331,7 @@ export default function TeacherClassDetail() {
         <h3>Thêm học sinh</h3>
 
         <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
-          <form onSubmit={handleAddStudent} style={{ display: 'flex', gap: 12, alignItems: 'flex-end', flex: 1, minWidth: 280, flexWrap: 'wrap' }}>
+          <form onSubmit={handleAddStudent} style={{ display: 'flex', gap: 12, alignItems: 'flex-end', alignContent: 'flex-start', flex: 1, minWidth: 280, flexWrap: 'wrap' }}>
             <div style={{ flex: 1 }}>
               <label>Thêm từng em</label>
               <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Họ và tên học sinh" required />
@@ -426,7 +437,7 @@ export default function TeacherClassDetail() {
         <TuitionReminderModal classId={classId!} students={unpaidStudents} onClose={() => setShowReminder(false)} />
       )}
 
-      <div className="card">
+      <div className="card" id="bao-cao" style={{ scrollMarginTop: 90 }}>
         <h3>📈 Thống kê tổng hợp của lớp (qua tất cả các đợt thi)</h3>
         <ClassOverallStats classId={classId!} students={students} />
       </div>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import PageHeader from '../components/PageHeader'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 
@@ -45,17 +46,12 @@ export default function TeacherAllExams() {
 
   return (
     <div className="container">
-      <Link to="/teacher/dashboard" className="btn secondary" style={{ marginBottom: 16, display: 'inline-flex' }}>
-        ← Trang chủ giáo viên
-      </Link>
-
-      <div className="card">
-        <h2>📚 Ngân hàng đề thi</h2>
+      <PageHeader back={[{ to: '/teacher/dashboard', label: 'Bảng điều khiển' }]} title="Ngân hàng đề thi">
         <p style={{ fontSize: 13 }}>
           Toàn bộ đề thi đã tạo được lưu lại vĩnh viễn tại đây, không bao giờ tự động xóa — kể cả các đợt thi
           từ những lớp/năm học trước, giúp bạn tái sử dụng hoặc đối chiếu khi cần.
         </p>
-      </div>
+      </PageHeader>
 
       <div className="card">
         {loading && <p>Đang tải...</p>}
@@ -80,9 +76,11 @@ export default function TeacherAllExams() {
                 <td>{r.title}</td>
                 <td>{new Date(r.open_at).toLocaleDateString('vi-VN')}</td>
                 <td>{new Date(r.close_at).toLocaleDateString('vi-VN')}</td>
-                <td style={{ display: 'flex', gap: 12 }}>
+                <td style={{ whiteSpace: 'nowrap' }}>
                   <Link to={`/teacher/exams/${r.id}/results`}>Thống kê</Link>
+                  {' · '}
                   <Link to={`/teacher/exams/${r.id}/edit`}>Sửa đề</Link>
+                  {' · '}
                   <Link to={`/teacher/classes/${r.class_id}`}>Lớp</Link>
                 </td>
               </tr>

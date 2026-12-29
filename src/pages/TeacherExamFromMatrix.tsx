@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
+import PageHeader from '../components/PageHeader'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import { getBankCounts, bankCountKey, generateExamFromMatrix } from '../utils/questionBank'
@@ -117,9 +118,7 @@ export default function TeacherExamFromMatrix() {
 
   return (
     <div className="container">
-      <Link to={`/teacher/classes/${classId}`} className="btn secondary" style={{ marginBottom: 16, display: 'inline-flex' }}>
-        ← Quay lại lớp
-      </Link>
+      <PageHeader back={[{ to: `/teacher/classes/${classId}`, label: 'Về lớp' }]} title="Sinh đề từ ma trận" />
 
       {result ? (
         <div className="card">

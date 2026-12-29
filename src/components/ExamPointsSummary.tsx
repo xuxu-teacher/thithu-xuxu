@@ -29,7 +29,7 @@ export default function ExamPointsSummary({
   if (zeroPoint > 0) warnings.push(`${zeroPoint} câu đang có điểm bằng 0.`)
 
   return (
-    <div className="card" style={{ background: '#fafbfe' }}>
+    <div className="card" style={{ background: 'var(--soft)' }}>
       <h3 style={{ marginTop: 0 }}>Tổng hợp điểm</h3>
       <table className="list">
         <thead>

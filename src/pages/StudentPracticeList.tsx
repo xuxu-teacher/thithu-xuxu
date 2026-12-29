@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import PageHeader from '../components/PageHeader'
 import { callRpc } from '../utils/net'
 import LoadError from '../components/LoadError'
 import { useAuth } from '../context/AuthContext'
@@ -25,17 +26,12 @@ export default function StudentPracticeList() {
 
   return (
     <div className="container">
-      <Link to="/student/dashboard" className="btn secondary" style={{ marginBottom: 16, display: 'inline-flex' }}>
-        ← Trang chủ
-      </Link>
-
-      <div className="card">
-        <h2>📝 Đề thi thử — luyện tự do</h2>
+      <PageHeader back={[{ to: '/student/dashboard', label: 'Bài thi' }]} title="Đề thi thử, luyện tự do">
         <p style={{ fontSize: 13 }}>
           Làm bao nhiêu lần cũng được, tự chấm điểm ngay khi nộp — không tính vào điểm chính thức, không ảnh hưởng
           gì đến kết quả các đợt kiểm tra thật.
         </p>
-      </div>
+      </PageHeader>
 
       <div className="card">
         {loading && <p>Đang tải...</p>}

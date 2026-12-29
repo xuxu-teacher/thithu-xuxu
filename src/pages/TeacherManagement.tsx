@@ -1,5 +1,5 @@
 import { ChangeEvent, useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import PageHeader from '../components/PageHeader'
 import { v4 as uuid } from 'uuid'
 import { useAuth } from '../context/AuthContext'
 import { supabase } from '../lib/supabaseClient'
@@ -171,12 +171,7 @@ export default function TeacherManagement() {
 
   return (
     <div className="container">
-      <Link to="/teacher/dashboard" className="btn secondary" style={{ marginBottom: 16, display: 'inline-flex' }}>
-        ← Trang chủ giáo viên
-      </Link>
-
-      <div className="card">
-        <h2>🗂 Quản lý — Giấy tờ sổ sách dạy thêm</h2>
+      <PageHeader back={[{ to: '/teacher/dashboard', label: 'Bảng điều khiển' }]} title="Giấy tờ sổ sách dạy thêm">
         <p style={{ fontSize: 13 }}>
           Nơi lưu trữ riêng tư các giấy tờ liên quan đến việc tổ chức dạy thêm ngoài nhà trường, tổ chức theo
           các nhóm hồ sơ theo quy định hiện hành (Thông tư 29/2024/TT-BGDĐT, sửa đổi bởi Thông tư
@@ -186,7 +181,7 @@ export default function TeacherManagement() {
           ⚠️ Đây là nơi tổ chức lưu trữ, không thay thế việc tự kiểm tra chính xác loại giấy tờ/mẫu biểu cần
           có với nhà trường hoặc Sở GDĐT nơi bạn công tác — quy định có thể khác nhau theo từng địa phương.
         </p>
-      </div>
+      </PageHeader>
 
       <div className="card">
         <div style={{ display: 'flex', gap: 10, marginBottom: 16 }}>

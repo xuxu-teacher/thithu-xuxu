@@ -1,42 +1,40 @@
 import { Link } from 'react-router-dom'
+import EntryLayout from '../components/EntryLayout'
 import XuXuLogo from '../components/XuXuLogo'
 
 const features = [
-  { icon: '📝', title: 'Đúng cấu trúc Bộ GDĐT', desc: 'Trắc nghiệm, Đúng/Sai 4 ý, trả lời ngắn — theo định dạng thi tốt nghiệp THPT 2026.' },
-  { icon: '🧮', title: 'Công thức toán chuẩn xác', desc: 'Hỗ trợ công thức từ Word (kể cả MathType), hiển thị sắc nét, không lỗi ký hiệu hay hình vẽ.' },
-  { icon: '📊', title: 'Thống kê điểm số', desc: 'Xem điểm trung bình, cao nhất, thấp nhất và phổ điểm của cả lớp ngay sau mỗi đợt thi.' },
-  { icon: '📚', title: 'Lưu trữ trọn bộ đề thi', desc: 'Toàn bộ đề thi được lưu lại vĩnh viễn — học sinh có thể tải về luyện lại bất cứ lúc nào.' },
+  { title: 'Đúng cấu trúc Bộ GDĐT', desc: 'Trắc nghiệm, đúng/sai 4 ý, trả lời ngắn theo định dạng thi tốt nghiệp THPT.' },
+  { title: 'Công thức toán rõ nét', desc: 'Nhận công thức từ Word, kể cả MathType và Equation.' },
+  { title: 'Thống kê điểm số', desc: 'Điểm trung bình, cao nhất, thấp nhất và phổ điểm của cả lớp sau mỗi đợt thi.' },
+  { title: 'Lưu trữ trọn bộ đề', desc: 'Học sinh tải đề về luyện lại sau khi thi.' },
 ]
 
 export default function Home() {
   return (
-    <div className="container">
-      <div className="hero">
-        <XuXuLogo size={88} />
-        <h1>Lớp Toán Xu Xu</h1>
-        <p style={{ maxWidth: 520, margin: '0 auto', fontSize: 15 }}>
-          Hệ thống thi thử trực tuyến — bám sát cấu trúc đề thi của Bộ Giáo dục và Đào tạo, thân
-          thiện với cả giáo viên và học sinh.
-        </p>
-        <div className="hero-actions">
-          <Link to="/teacher/login" className="btn">
-            🎓 Tôi là Giáo viên
-          </Link>
-          <Link to="/student/login" className="btn accent">
-            🧑‍🎓 Tôi là Học sinh
-          </Link>
-        </div>
+    <EntryLayout>
+      <XuXuLogo size={96} />
+      <h1 className="entry-title">Lớp Toán Xu Xu</h1>
+      <p className="entry-lead">Thi thử trực tuyến, bám sát cấu trúc đề thi của Bộ Giáo dục và Đào tạo.</p>
+      <div className="role-cards">
+        <Link to="/teacher/login" className="role-card role-teacher">
+          <b>Tôi là Giáo viên</b>
+          <span>Tạo đề, giao bài, xem điểm</span>
+          <i aria-hidden="true">→</i>
+        </Link>
+        <Link to="/student/login" className="role-card role-student">
+          <b>Tôi là Học sinh</b>
+          <span>Vào thi, xem bài giảng, luyện đề</span>
+          <i aria-hidden="true">→</i>
+        </Link>
       </div>
-
-      <div className="feature-grid">
+      <dl className="entry-features">
         {features.map((f) => (
-          <div className="feature-card" key={f.title}>
-            <div className="icon">{f.icon}</div>
-            <h3>{f.title}</h3>
-            <p style={{ fontSize: 13.5, margin: 0 }}>{f.desc}</p>
+          <div key={f.title}>
+            <dt>{f.title}</dt>
+            <dd>{f.desc}</dd>
           </div>
         ))}
-      </div>
-    </div>
+      </dl>
+    </EntryLayout>
   )
 }

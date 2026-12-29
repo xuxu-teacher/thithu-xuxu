@@ -1,5 +1,5 @@
 import { ChangeEvent, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import PageHeader from '../components/PageHeader'
 import jsPDF from 'jspdf'
 import html2canvas from 'html2canvas'
 import { parseGenericWordParagraphs } from '../utils/docxParser'
@@ -33,17 +33,15 @@ export default function TeacherWordStandardize() {
 
   return (
     <div className="container">
-      <Link to="/teacher/dashboard" className="btn secondary" style={{ marginBottom: 16, display: 'inline-flex' }}>
-        ← Trang chủ giáo viên
-      </Link>
-
-      <div className="card">
-        <h2>📄 Hỗ trợ Word</h2>
+      <PageHeader back={[{ to: '/teacher/dashboard', label: 'Bảng điều khiển' }]} title="Hỗ trợ Word">
         <p style={{ fontSize: 11, color: 'var(--muted)', margin: '0 0 6px' }}>Phiên bản công cụ: {BUILD_TAG}</p>
         <p style={{ fontSize: 13 }}>
           Tải lên 1 file Word có các câu đánh số "Câu 1", "Câu 2"... — dùng chung cho cả 3 công cụ độc lập
           bên dưới, chọn công cụ nào tùy nhu cầu.
         </p>
+      </PageHeader>
+
+      <div className="card">
         <label>Chọn file Word (.docx)</label>
         <input
           type="file"
@@ -272,7 +270,7 @@ function PdfBlankTool({ file, fileName, onError }: { file: File; fileName: strin
   const textColor = isDark ? '#ffffff' : '#111111'
 
   return (
-    <div className="card" style={{ border: '1px solid #c7d2fe' }}>
+    <div className="card" style={{ border: '1px solid var(--border)' }}>
       <h3>📄 Tạo file PDF có khoảng trống — tải PDF</h3>
       <p style={{ fontSize: 12.5, color: 'var(--muted)' }}>
         Xóa lời giải, chèn khoảng trắng giữa mỗi câu để học sinh tự làm bài, xuất ra file PDF.
@@ -378,7 +376,7 @@ function NewlineOptionsTool({ file, fileName, onError }: { file: File; fileName:
   }
 
   return (
-    <div className="card" style={{ border: '1px solid #c7d2fe' }}>
+    <div className="card" style={{ border: '1px solid var(--border)' }}>
       <h3>↵ Chuẩn hóa đề cho Kho câu hỏi — tải về file Word</h3>
       <p style={{ fontSize: 12.5, color: 'var(--muted)' }}>
         Làm 1 lần đủ mọi bước để file sẵn sàng tải lên "Kho câu hỏi": nếu file có mục "HƯỚNG DẪN GIẢI" riêng
@@ -424,7 +422,7 @@ function UnderlineWordTool({ file, fileName, onError }: { file: File; fileName: 
   }
 
   return (
-    <div className="card" style={{ border: '1px solid #c7d2fe' }}>
+    <div className="card" style={{ border: '1px solid var(--border)' }}>
       <h3>🖊 Gạch chân đáp án theo file mẫu — tải về file Word</h3>
       <p style={{ fontSize: 12.5, color: 'var(--muted)' }}>
         AI đọc lời giải từng câu để tự xác định và gạch chân đáp án đúng NGAY TRONG file Word gốc — giữ
@@ -472,7 +470,7 @@ function AttachSolutionWordTool({ file, fileName, onError }: { file: File; fileN
   }
 
   return (
-    <div className="card" style={{ border: '1px solid #c7d2fe' }}>
+    <div className="card" style={{ border: '1px solid var(--border)' }}>
       <h3>📎 Ghép đề với lời giải — tải về file Word</h3>
       <p style={{ fontSize: 12.5, color: 'var(--muted)' }}>
         Giữ nguyên toàn bộ đề gốc, chỉ di chuyển lời giải (kể cả khi đang tách riêng ở cuối file, đánh số lại

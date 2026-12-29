@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import PageHeader from '../components/PageHeader'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import { Chapter, Lesson } from '../types'
@@ -147,16 +147,14 @@ export default function TeacherLessons() {
 
   return (
     <div className="container">
-      <Link to="/teacher/dashboard" className="btn secondary" style={{ marginBottom: 16, display: 'inline-flex' }}>
-        ← Trang chủ giáo viên
-      </Link>
-
-      <div className="card">
-        <h2>📖 Quản lý Chương & Bài giảng</h2>
+      <PageHeader back={[{ to: '/teacher/dashboard', label: 'Bảng điều khiển' }]} title="Chương và bài giảng">
         <p style={{ fontSize: 13 }}>
           Tổ chức bài giảng theo Chương, gắn link (video, tài liệu, Google Drive...) cho từng bài. Học sinh sẽ
           thấy đúng bài giảng theo khối lớp của mình.
         </p>
+      </PageHeader>
+
+      <div className="card">
         <label>Chọn khối để soạn</label>
         <select value={grade} onChange={(e) => setGrade(e.target.value)} style={{ maxWidth: 200 }}>
           <option value="10">Khối 10</option>

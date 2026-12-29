@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
+import PageHeader from '../components/PageHeader'
 import { callRpc } from '../utils/net'
 import LoadError from '../components/LoadError'
 import { PracticeQuestion, MCQOption, TrueFalseOption, StudentAnswer, Question } from '../types'
@@ -49,12 +50,10 @@ export default function StudentPracticeTake() {
 
   return (
     <div className="container">
-      <Link to="/student/practice" className="btn secondary" style={{ marginBottom: 16, display: 'inline-flex' }}>
-        ← Danh sách đề thi thử
-      </Link>
+      <PageHeader back={[{ to: '/student/practice', label: 'Danh sách đề thi thử' }]} title="Đề thi thử" />
 
       {checked && (
-        <div className="card" style={{ background: '#f5f8ff' }}>
+        <div className="card" style={{ background: 'var(--soft)' }}>
           <h2>Kết quả (tự chấm)</h2>
           <p style={{ fontSize: 22 }}>
             Điểm: <b>{Math.round(got * 100) / 100}</b> / {total}
@@ -93,7 +92,7 @@ export default function StudentPracticeTake() {
                       className="tf-row"
                       style={{
                         cursor: checked ? 'default' : 'pointer',
-                        background: showRight ? '#dcfce7' : showWrong ? '#fee2e2' : picked ? '#e0e7ff' : undefined,
+                        background: showRight ? 'var(--success-light)' : showWrong ? 'var(--danger-light)' : picked ? 'var(--primary-light)' : undefined,
                       }}
                       onClick={() => !checked && setAnswers((p) => ({ ...p, [q.id]: opt.key }))}
                     >

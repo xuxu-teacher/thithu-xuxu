@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import PageHeader from '../components/PageHeader'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import { DEFAULT_CONFIG, PaperConfig, SheetKind } from '../utils/omr'
@@ -97,11 +98,12 @@ export default function TeacherPaperGrading() {
 
   return (
     <div className="container">
-      <h1>📷 Chấm phiếu trả lời giấy</h1>
-      <p style={{ color: 'var(--muted)' }}>
+      <PageHeader back={[{ to: '/teacher/dashboard', label: 'Bảng điều khiển' }]} title="Chấm phiếu trả lời giấy">
+        <p>
         Chụp ảnh, scan (PDF) hoặc bật camera để chấm phiếu tô ô. Phần I, II đọc ô tô bằng xử lý ảnh (không đoán); mã đề, phách, họ
         tên và đáp số Phần III viết tay do AI đọc 2 lần đối chiếu. Ô nào chưa chắc đều tô vàng để cô quyết.
       </p>
+      </PageHeader>
 
       <div className="card">
         <h2>Tạo đợt chấm mới</h2>
