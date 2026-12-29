@@ -2,6 +2,7 @@ import JSZip from 'jszip'
 import { MCQOption, ParsedImage, QuestionPart, TrueFalseOption } from '../types'
 import { cleanShortAnswerText } from './scoring'
 import { shrinkDataUrl } from './shrinkImage'
+import { replaceOmmlWithLatex } from './ommlToLatex'
 
 /**
  * ĐỌC FILE WORD (.docx) THÀNH CÂU HỎI CÓ CẤU TRÚC
@@ -22,6 +23,9 @@ import { shrinkDataUrl } from './shrinkImage'
  *  - Giữ nguyên mọi hình ảnh (kể cả hình vẽ, biểu đồ) bằng cách nhúng base64.
  *  - Công thức toán gõ bằng LaTeX trực tiếp trong Word (đặt trong $...$ hoặc
  *    $$...$$) được giữ nguyên để MathJax render ở phía web.
+ *
+ * CÔNG THỨC EQUATION CỦA WORD (Insert > Equation, OMML): chuyển sang LaTeX ngay trên
+ * trình duyệt (ommlToLatex.ts), không cần máy chủ.
  *
  * CÔNG THỨC MATHTYPE (đối tượng OLE):
  * Nếu công thức được chèn bằng công cụ MathType (không phải gõ LaTeX, không
@@ -408,6 +412,8 @@ function extractParagraphsRaw(
         const mm = runText.match(/^(\s*)([\s\S]*?)(\s*)$/)
         if (mm) runText = `${mm[1]}<u>${mm[2]}</u>${mm[3]}`
       }
+      // Hai công thức đứng sát nhau: "$a$$b$" sẽ bị hiểu nhầm là công thức riêng dòng
+      if (text.endsWith('$') && runText.startsWith('$')) text += ' '
       text += runText
     }
 
@@ -521,6 +527,12 @@ function isSingleLineOptionPara(text: string): boolean {
   return parseSingleLineOptions(text) !== null
 }
 
+/** Phần chữ viết ngay sau "Lời giải:" trên cùng dòng (trước đây bị bỏ mất). */
+function inlineSolution(text: string): string[] {
+  const rest = text.replace(/^L(?:ời|oi)\s*gi(?:ải|ai)(?:\s*chi\s*ti(?:ết|et))?\s*[.:]?\s*/i, '').trim()
+  return rest ? [rest] : []
+}
+
 // ============================================================
 // PHẦN 1: TRẮC NGHIỆM NHIỀU LỰA CHỌN
 // ============================================================
@@ -595,7 +607,7 @@ function parsePart1(paragraphs: ParagraphData[], startIdx: number, endIdx: numbe
 
     if (SOLUTION_RE.test(text)) {
       if (contentBuffer.length > 0 && !q.text) { q.text = contentBuffer.join(' ').trim(); contentBuffer = [] }
-      collectingContent = false; inSolution = true; solutionBuffer = []
+      collectingContent = false; inSolution = true; solutionBuffer = inlineSolution(text)
       // "Lời giải: ... Chọn B" viết cùng dòng
       const inline = matchChonAnswer(text, true)
       if (inline) q.correctAnswer = inline
@@ -698,6 +710,13 @@ function parsePart2(paragraphs: ParagraphData[], startIdx: number, endIdx: numbe
     }
   }
 
+  function attachSolutionImages(q: RawQuestion, rIds: string[]) {
+    for (const rId of rIds) {
+      const img = images.find((im) => im.rId === rId)
+      if (img && !q.solutionImages.find((im) => im.id === img.id)) q.solutionImages.push(img)
+    }
+  }
+
   function flush() {
     if (!currentQ) return
     if (contentBuffer.length > 0 && !currentQ.text) currentQ.text = contentBuffer.join(' ').trim()
@@ -741,7 +760,8 @@ function parsePart2(paragraphs: ParagraphData[], startIdx: number, endIdx: numbe
 
     if (SOLUTION_RE.test(text)) {
       if (contentBuffer.length > 0 && !q.text) { q.text = contentBuffer.join(' ').trim(); contentBuffer = [] }
-      collectingContent = false; inSolution = true; solutionBuffer = []
+      collectingContent = false; inSolution = true; solutionBuffer = inlineSolution(text)
+      attachSolutionImages(q, para.imageRIds)
       continue
     }
 
@@ -768,7 +788,7 @@ function parsePart2(paragraphs: ParagraphData[], startIdx: number, endIdx: numbe
       if (!/^H(?:ình|inh)\s*\d+/i.test(text)) contentBuffer.push(text)
     }
     if (inSolution && text && !/^H(?:ình|inh)\s*\d+/i.test(text)) solutionBuffer.push(text)
-    if (para.imageRIds.length > 0 && !inSolution) attachImages(q, para.imageRIds)
+    if (para.imageRIds.length > 0) (inSolution ? attachSolutionImages : attachImages)(q, para.imageRIds)
   }
   flush()
 
@@ -797,6 +817,13 @@ function parsePart3(paragraphs: ParagraphData[], startIdx: number, endIdx: numbe
     for (const rId of rIds) {
       const img = images.find((im) => im.rId === rId)
       if (img && !q.images.find((im) => im.id === img.id)) q.images.push(img)
+    }
+  }
+
+  function attachSolutionImages(q: RawQuestion, rIds: string[]) {
+    for (const rId of rIds) {
+      const img = images.find((im) => im.rId === rId)
+      if (img && !q.solutionImages.find((im) => im.id === img.id)) q.solutionImages.push(img)
     }
   }
 
@@ -832,7 +859,8 @@ function parsePart3(paragraphs: ParagraphData[], startIdx: number, endIdx: numbe
 
     if (SOLUTION_RE.test(text)) {
       if (contentBuffer.length > 0) { q.text = contentBuffer.join(' ').trim(); contentBuffer = [] }
-      collectingContent = false; solutionBuffer = []
+      collectingContent = false; solutionBuffer = inlineSolution(text)
+      attachSolutionImages(q, para.imageRIds)
       continue
     }
     const ansM = text.match(ansPattern)
@@ -849,7 +877,8 @@ function parsePart3(paragraphs: ParagraphData[], startIdx: number, endIdx: numbe
     if (!collectingContent && text && !/^C(?:âu|au)\s*\d+/.test(text)) {
       if (!/^H(?:ình|inh)\s*\d+/i.test(text) && !ansPattern.test(text)) solutionBuffer.push(text)
     }
-    if (para.imageRIds.length > 0) attachImages(q, para.imageRIds)
+    // Hình trong lời giải không được ghép vào đề bài (lộ lời giải cho học sinh đang thi)
+    if (para.imageRIds.length > 0) (collectingContent ? attachImages : attachSolutionImages)(q, para.imageRIds)
   }
   flush()
   questions.sort((a, b) => a.number - b.number)
@@ -981,7 +1010,9 @@ function detectMathIssues(html: string): boolean {
   const leftCount = (html.match(/\\left/g) || []).length
   const rightCount = (html.match(/\\right/g) || []).length
   if (leftCount !== rightCount) return true
-  if (/["'”“‘’]\s*\$|\$\s*["'”“‘’]/.test(html)) return true
+  // “$x^2<10$” trong cặp ngoặc kép đầy đủ là cách viết mệnh đề bình thường
+  const unquoted = html.replace(/“([^“”]*)”/g, ' $1 ')
+  if (/["'”“‘’]\s*\$|\$\s*["'”“‘’]/.test(unquoted)) return true
   return false
 }
 
@@ -1052,6 +1083,8 @@ export interface ParseWordResult {
   mathTypeDetected: boolean
   mathTypeServerConfigured: boolean
   mathTypeConvertedCount: number
+  equationCount: number // số công thức Equation của Word
+  equationFailed: number // số công thức Equation không chuyển được
 }
 
 /**
@@ -1105,8 +1138,9 @@ export async function parseGenericWordParagraphs(
   const { images } = await extractImages(zip)
   const imageByRid = new Map(images.filter((img) => img.rId).map((img) => [img.rId, img]))
 
-  const documentXml = await zip.file('word/document.xml')?.async('string')
-  if (!documentXml) throw new Error('Không tìm thấy document.xml — file Word có thể bị hỏng.')
+  const rawXml = await zip.file('word/document.xml')?.async('string')
+  if (!rawXml) throw new Error('Không tìm thấy document.xml — file Word có thể bị hỏng.')
+  const documentXml = replaceOmmlWithLatex(rawXml).xml
 
   const paragraphHtml = (p: ParagraphData): string => {
     const imgs = p.imageRIds.map((rid) => imageByRid.get(rid)).filter((x): x is ParsedImage => !!x)
@@ -1157,8 +1191,9 @@ export async function parseWordExam(file: File): Promise<ParseWordResult> {
     oleLatexMap = await convertOleToLatex(oleItems, MATHTYPE_SERVER_URL)
   }
 
-  const documentXml = await zip.file('word/document.xml')?.async('string')
-  if (!documentXml) throw new Error('Không tìm thấy document.xml — file Word có thể bị hỏng.')
+  const rawXml = await zip.file('word/document.xml')?.async('string')
+  if (!rawXml) throw new Error('Không tìm thấy document.xml — file Word có thể bị hỏng.')
+  const { xml: documentXml, total: equationCount, failed: equationFailed } = replaceOmmlWithLatex(rawXml)
 
   const paragraphs = extractParagraphsRaw(documentXml, oleLatexMap)
   const sec = detectSections(paragraphs)
@@ -1177,5 +1212,7 @@ export async function parseWordExam(file: File): Promise<ParseWordResult> {
     mathTypeDetected,
     mathTypeServerConfigured,
     mathTypeConvertedCount: oleLatexMap.size,
+    equationCount,
+    equationFailed,
   }
 }

@@ -138,6 +138,11 @@ export default function TeacherExamCreate() {
       } else if (result.mathTypeDetected && result.mathTypeServerConfigured) {
         notices.push(`Đã chuyển đổi ${result.mathTypeConvertedCount} công thức MathType sang LaTeX qua máy chủ đã cấu hình.`)
       }
+      if (result.equationCount > 0)
+        notices.push(
+          `Đã đọc ${result.equationCount - result.equationFailed}/${result.equationCount} công thức Equation của Word.` +
+            (result.equationFailed > 0 ? ' Hãy xem trước đề và bổ sung các công thức còn thiếu.' : ''),
+        )
       setParseNotice(notices.join(' '))
       // Không tự chuyển sang "Xem trước" nữa — vào thẳng chế độ chỉnh sửa
       // (có ô sửa nội dung + dán/chèn ảnh ngay), tránh gây hiểu nhầm là
@@ -455,8 +460,8 @@ export default function TeacherExamCreate() {
           <p style={{ fontSize: 13 }}>
             Hệ thống tự tách <b>PHẦN 1 (trắc nghiệm)</b>, <b>PHẦN 2 (đúng/sai)</b>, <b>PHẦN 3 (trả lời ngắn)</b> theo
             tiêu đề trong file, và tự nhận đáp án đúng nếu bạn <b>gạch chân (Ctrl+U)</b> đáp án/ý đúng ngay trong
-            Word — không cần soạn lại trên web. Câu trả lời ngắn tự nhận qua dòng "Đáp án: ...". Công thức gõ bằng
-            LaTeX (đặt trong <code>$...$</code>) hoặc hình ảnh trong file đều hiển thị chính xác. Xem README mục 8
+            Word — không cần soạn lại trên web. Câu trả lời ngắn tự nhận qua dòng "Đáp án: ...". Nhận công thức
+            MathType, Equation của Word, LaTeX (đặt trong <code>$...$</code>) và hình ảnh. Xem README mục 8
             về cách xử lý công thức MathType.
           </p>
           {fourPart && (
