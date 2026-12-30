@@ -1,5 +1,6 @@
 import JSZip from 'jszip'
 import { PartNo } from './questionSplitter'
+import { partHeadings } from './examStructure'
 
 /** Mẫu Word (header/footer, khổ giấy, lề) dựng từ file mẫu của nhóm, đặt trong public/templates */
 const TEMPLATE_URL = '/templates/mau-gan-id6.docx'
@@ -8,12 +9,6 @@ export interface DocxRow {
   part: PartNo
   num: number
   id6: string
-}
-
-export const PART_HEADINGS: Record<PartNo, string> = {
-  1: 'I. CÂU TRẮC NGHIỆM NHIỀU LỰA CHỌN',
-  2: 'II. CÂU TRẮC NGHIỆM ĐÚNG SAI',
-  3: 'III. CÂU TRẮC NGHIỆM TRẢ LỜI NGẮN',
 }
 
 function esc(s: string): string {
@@ -47,10 +42,9 @@ function questionPara(num: number, id6: string): string {
 
 export function buildBodyXml(rows: DocxRow[]): string {
   let xml = ''
-  for (const p of [1, 2, 3] as PartNo[]) {
-    const qs = rows.filter((r) => r.part === p).sort((a, b) => a.num - b.num)
-    if (qs.length === 0) continue
-    xml += headingPara(PART_HEADINGS[p])
+  for (const { part, heading } of partHeadings(rows.map((r) => r.part))) {
+    const qs = rows.filter((r) => r.part === part).sort((a, b) => a.num - b.num)
+    xml += headingPara(heading)
     for (const q of qs) xml += questionPara(q.num, q.id6)
   }
   return xml

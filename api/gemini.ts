@@ -82,7 +82,7 @@ async function callClaude(model: string, apiKey: string, p: Payload): Promise<At
     headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
     body: JSON.stringify({
       model,
-      max_tokens: 8000,
+      max_tokens: 16000,
       temperature: 0,
       // Bảng ID6 dài và lặp lại mỗi lần → bật prompt caching để giảm chi phí những lần gọi sau
       system: [{ type: 'text', text: p.system, cache_control: { type: 'ephemeral' } }],

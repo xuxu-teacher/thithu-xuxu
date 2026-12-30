@@ -13,7 +13,8 @@ import {
   isValidDang,
   toDangCode,
 } from '../utils/id6'
-import { PART_HEADINGS, buildId6Docx, currentSchoolYear, docxFileName, downloadBlob } from '../utils/id6Docx'
+import { ALL_PARTS, PART_SHORT, findMissing, partHeadings } from '../utils/examStructure'
+import { buildId6Docx, currentSchoolYear, docxFileName, downloadBlob } from '../utils/id6Docx'
 
 interface Row {
   key: string
@@ -106,36 +107,31 @@ export default function TeacherAssignId() {
         return toRow(it, md, excerpt, md)
       })
       const missing: string[] = []
-      for (const p of [1, 2, 3] as PartNo[]) {
-        const aiNums = items.filter((it) => it.part === p).map((it) => it.num)
-        const localCount = split.questions.filter((q) => q.part === p).length
-        const expected = Math.max(declared[p] ?? 0, localCount, aiNums.length ? Math.max(...aiNums) : 0)
-        for (let n = 1; n <= expected; n++) {
-          if (aiNums.includes(n)) continue
-          const local = localByKey.get(`${p}-${n}`)
-          missing.push(`Phần ${p} câu ${n}`)
-          result.push({
-            key: `${p}-${n}-missing`,
-            part: p,
-            num: n,
-            excerpt: local ? excerptOf(local.text) : '',
-            mdTag: local?.mdTag ?? null,
-            dangInput: '',
-            level: levelFor(local?.mdTag ?? null, 'H'),
-            aiNote: '',
-            aiInvalid: '(AI bỏ sót câu này — hãy chọn dạng)',
-          })
-        }
+      for (const { part, num } of findMissing(items, split.questions, declared)) {
+        const local = localByKey.get(`${part}-${num}`)
+        missing.push(`${PART_SHORT[part]} câu ${num}`)
+        result.push({
+          key: `${part}-${num}-missing`,
+          part,
+          num,
+          excerpt: local ? excerptOf(local.text) : '',
+          mdTag: local?.mdTag ?? null,
+          dangInput: '',
+          level: levelFor(local?.mdTag ?? null, 'H'),
+          aiNote: '',
+          aiInvalid: '(AI bỏ sót câu này — hãy chọn dạng)',
+        })
       }
       result.sort((x, y) => x.part - y.part || x.num - y.num)
 
-      const cnt = (p: PartNo) => result.filter((r) => r.part === p).length
-      msgs.push(`Tổng ${result.length} câu: Phần I ${cnt(1)}, Phần II ${cnt(2)}, Phần III ${cnt(3)}.`)
-      const declaredText = ([1, 2, 3] as PartNo[])
-        .filter((p) => declared[p])
-        .map((p) => `Phần ${p}: ${declared[p]}`)
-        .join(', ')
-      if (declaredText) msgs.push(`Số câu đề ghi: ${declaredText}.`)
+      const counts = ALL_PARTS.map((p) => ({ p, nums: result.filter((r) => r.part === p).map((r) => r.num) }))
+        .filter((x) => x.nums.length > 0)
+        .map(({ p, nums }) => {
+          const lo = Math.min(...nums)
+          const hi = Math.max(...nums)
+          return `${PART_SHORT[p]} ${nums.length} (câu ${lo === hi ? lo : `${lo}–${hi}`})`
+        })
+      msgs.push(`Tổng ${result.length} câu: ${counts.join(', ')}. Cô đối chiếu với số câu của đề.`)
       if (missing.length) msgs.push(`⚠ Đã thêm dòng trống cho câu AI bỏ sót: ${missing.join(', ')}.`)
       const needFix = result.filter((r) => !isValidDang(toDangCode(r.dangInput) || '')).length
       if (needFix) msgs.push(`${needFix} câu chưa có mã hợp lệ (tô đỏ) — hãy chọn lại dạng trước khi tải Word.`)
@@ -183,7 +179,10 @@ export default function TeacherAssignId() {
   function addRow(part: PartNo) {
     setRows((prev) => {
       const nums = prev.filter((r) => r.part === part).map((r) => r.num)
-      const num = nums.length ? Math.max(...nums) + 1 : 1
+      // Đề đánh số liên tục → phần mới nối tiếp câu cuối; đề đánh lại từ 1 → bắt đầu từ câu 1
+      const all = prev.map((r) => r.num)
+      const continuous = new Set(prev.map((r) => r.part)).size > 1 && new Set(all).size === all.length
+      const num = nums.length ? Math.max(...nums) + 1 : continuous ? Math.max(...all) + 1 : 1
       const row: Row = { key: `${part}-${num}-${Date.now()}`, part, num, excerpt: '', mdTag: null, dangInput: '', level: 'H', aiNote: '' }
       return [...prev, row].sort((a, b) => a.part - b.part || a.num - b.num)
     })
@@ -194,10 +193,12 @@ export default function TeacherAssignId() {
   }
 
   const invalidRows = rows.filter((r) => !isValidDang(toDangCode(r.dangInput) || ''))
-  const duplicateNums = ([1, 2, 3] as PartNo[]).flatMap((p) => {
+  const duplicateNums = ALL_PARTS.flatMap((p) => {
     const nums = rows.filter((r) => r.part === p).map((r) => r.num)
-    return nums.filter((n, i) => nums.indexOf(n) !== i).map((n) => `Phần ${p} câu ${n}`)
+    return nums.filter((n, i) => nums.indexOf(n) !== i).map((n) => `${PART_SHORT[p]} câu ${n}`)
   })
+  const sections = partHeadings(rows.map((r) => r.part))
+  const absentParts = ALL_PARTS.filter((p) => !sections.some((s) => s.part === p))
   const outName = files[0] ? docxFileName(files[0].name) : ''
 
   async function handleDownload() {
@@ -220,7 +221,8 @@ export default function TeacherAssignId() {
       <PageHeader back={[{ to: '/teacher/dashboard', label: 'Bảng điều khiển' }]} title="Gán ID6 cho đề thi">
         <p>
           Tải file PDF đề có lời giải (hoặc 2 file: đề trước, lời giải sau). AI đọc từng câu, chọn dạng theo bảng chia dạng ID6;
-          cô rà lại bảng kết quả rồi tải file Word. File Word trùng tên với file PDF đầu tiên.
+          cô rà lại bảng kết quả rồi tải file Word. File Word trùng tên với file PDF đầu tiên. Nhận mọi cấu trúc đề (không cần
+          12-4-6), kể cả đề có tự luận và đề đánh số câu liên tục.
         </p>
       </PageHeader>
 
@@ -304,15 +306,15 @@ export default function TeacherAssignId() {
             ))}
           </datalist>
 
-          {([1, 2, 3] as PartNo[]).map((p) => {
+          {sections.map(({ part: p, heading }) => {
             const partRows = rows.filter((r) => r.part === p)
             return (
               <div key={p} style={{ marginTop: 18 }}>
-                <h3 style={{ color: 'var(--danger)' }}>{PART_HEADINGS[p]}</h3>
+                <h3 style={{ color: 'var(--danger)' }}>{heading}</h3>
                 <table className="list">
                   <thead>
                     <tr>
-                      <th style={{ width: 70 }}>Câu</th>
+                      <th style={{ width: 124 }}>Câu</th>
                       <th>Nội dung (trích)</th>
                       <th style={{ width: 210 }}>Mã dạng</th>
                       <th style={{ width: 150 }}>Mức độ</th>
@@ -342,6 +344,19 @@ export default function TeacherAssignId() {
                                 </span>
                               </div>
                             )}
+                            <select
+                              value={r.part}
+                              title="Loại câu hỏi — đổi nếu AI xếp nhầm phần"
+                              aria-label={`Loại câu hỏi của câu ${r.num}`}
+                              onChange={(e) => updateRow(r.key, { part: Number(e.target.value) as PartNo })}
+                              style={{ marginTop: 4, marginBottom: 0, padding: '2px 4px', fontSize: 12, width: 112 }}
+                            >
+                              {ALL_PARTS.map((x) => (
+                                <option key={x} value={x}>
+                                  {PART_SHORT[x]}
+                                </option>
+                              ))}
+                            </select>
                           </td>
                           <td style={{ fontSize: 13 }}>
                             <div>{r.excerpt || <i style={{ color: 'var(--muted)' }}>(không có trích đoạn)</i>}</div>
@@ -391,11 +406,21 @@ export default function TeacherAssignId() {
                   </tbody>
                 </table>
                 <button className="btn secondary" style={{ marginTop: 8 }} onClick={() => addRow(p)}>
-                  + Thêm câu vào phần {p === 1 ? 'I' : p === 2 ? 'II' : 'III'}
+                  + Thêm câu {PART_SHORT[p].toLowerCase()}
                 </button>
               </div>
             )
           })}
+          {absentParts.length > 0 && (
+            <div style={{ marginTop: 18, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <span style={{ fontSize: 13, color: 'var(--muted)' }}>Đề còn phần khác?</span>
+              {absentParts.map((p) => (
+                <button key={p} className="btn secondary" onClick={() => addRow(p)}>
+                  + Phần {PART_SHORT[p].toLowerCase()}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

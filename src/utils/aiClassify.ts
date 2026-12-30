@@ -1,6 +1,7 @@
 import { supabase } from '../lib/supabaseClient'
 import { Level, LEVELS, isValidDang, taxonomyPromptText, toDangCode } from './id6'
 import { PartNo, SplitQuestion } from './questionSplitter'
+import { ALL_PARTS, DeclaredRanges } from './examStructure'
 
 export interface ClassifiedItem {
   part: PartNo
@@ -18,9 +19,6 @@ export interface ClassifiedItem {
   start?: string
 }
 
-/** Số câu mỗi phần mà đề tự ghi (vd "từ câu 1 đến câu 12") — AI đọc từ đề */
-export type DeclaredCounts = Partial<Record<PartNo, number>>
-
 export interface AiMeta {
   provider: string
   model: string
@@ -31,15 +29,19 @@ export interface AiMeta {
 
 export interface ClassifyResult {
   items: ClassifiedItem[]
-  declared: DeclaredCounts
+  /** Khoảng số câu mỗi phần mà đề tự ghi (vd "từ câu 22 đến câu 25") — AI đọc từ đề */
+  declared: DeclaredRanges
   meta: AiMeta
 }
 
 const PART_NAMES: Record<PartNo, string> = {
-  1: 'Phần I – trắc nghiệm nhiều phương án lựa chọn',
-  2: 'Phần II – trắc nghiệm đúng/sai (mỗi câu có 4 ý a, b, c, d)',
-  3: 'Phần III – trắc nghiệm trả lời ngắn',
+  1: 'trắc nghiệm nhiều phương án lựa chọn',
+  2: 'trắc nghiệm đúng/sai (mỗi câu có các ý a, b, c, d chọn đúng hoặc sai)',
+  3: 'trắc nghiệm trả lời ngắn (điền đáp số)',
+  4: 'tự luận (trình bày lời giải)',
 }
+
+const PART_LEGEND = ALL_PARTS.map((p) => `part ${p} = ${PART_NAMES[p]}`).join('; ')
 
 /** Tổng dung lượng PDF tối đa gửi thẳng cho AI (giới hạn 4,5 MB/yêu cầu của Vercel, base64 tăng ~33%) */
 export const MAX_PDF_BYTES = 3.2 * 1024 * 1024
@@ -57,14 +59,17 @@ QUY TẮC
    - Véc-tơ, lực, tổng hợp lực trong KHÔNG GIAN (chưa toạ độ) → 2H2X1…; toạ độ véc-tơ, toạ độ điểm trong Oxyz → 2H2X2…; phương trình mặt phẳng, đường thẳng, mặt cầu → 2H5…. Chỉ dùng véc-tơ lớp 10 (0H5…) khi bài hoàn toàn trong mặt phẳng.
    - Mẫu số liệu ghép nhóm: số trung bình, trung vị, tứ phân vị, mốt → 1D5…; khoảng biến thiên, khoảng tứ phân vị, phương sai, độ lệch chuẩn → 2D3….
    - Hàm số mũ, lôgarit, phương trình/bất phương trình mũ-lôgarit → 1D6…; góc, khoảng cách, thể tích trong không gian → 1H8….
-5. Mức độ: N = nhận biết, H = thông hiểu, V = vận dụng, C = vận dụng cao. Tham khảo: Phần I thường N hoặc H; Phần II thường H hoặc V; Phần III thường V hoặc C (bài nhiều bước, mô hình hoá phức tạp → C).
+5. Mức độ: N = nhận biết, H = thông hiểu, V = vận dụng, C = vận dụng cao. Tham khảo: nhiều lựa chọn thường N hoặc H; đúng/sai thường H hoặc V; trả lời ngắn và tự luận thường V hoặc C (bài nhiều bước, mô hình hoá phức tạp → C).
 6. "start": chép NGUYÊN VĂN khoảng 12–15 chữ đầu của đề bài câu đó (bỏ chữ "Câu n." và nhãn [MĐ]), để giáo viên đối chiếu.
 7. "md": nếu đề ghi nhãn mức độ như [MĐ1], [MĐ2]… cho câu đó thì ghi số đó, không có thì để null.
 8. "note": tối đa 15 từ, nêu kiến thức chính.
-9. KHÔNG được bỏ sót câu nào. Số câu đánh lại từ 1 ở mỗi phần. "declared": số câu của từng phần theo lời dẫn của đề (vd "từ câu 1 đến câu 12" → 12); không thấy thì đếm.
+9. "part" là LOẠI câu hỏi, KHÔNG phải số La Mã của phần trong đề: ${PART_LEGEND}. Ví dụ đề ghi "PHẦN II. TỰ LUẬN" thì các câu đó là part 4. Đề có thể thiếu một số loại và số câu mỗi loại là tuỳ ý (không nhất thiết 12-4-6).
+10. "num": giữ ĐÚNG số câu in trong đề. Có đề đánh lại từ 1 ở mỗi phần, có đề đánh liên tục cả đề (vd phần đúng/sai là câu 21, tự luận là câu 26–28) — tuyệt đối không tự đánh số lại. Câu tự luận ghi "Bài 1" thì num = 1. Câu tự luận có nhiều ý a), b) vẫn chỉ là MỘT câu.
+11. Nhóm câu dùng chung dữ kiện (vd "trả lời các câu 17 đến 20 theo thông tin sau"): mỗi câu vẫn là một phần tử riêng, đọc kèm dữ kiện chung.
+12. KHÔNG được bỏ sót câu nào. "declared": [câu đầu, câu cuối] của từng loại có trong đề. Nếu lời dẫn mâu thuẫn với số câu in thật (vd lời dẫn phần lời giải chép từ mẫu cũ) thì theo số câu in thật.
 
 Trả về JSON đúng dạng:
-{"declared":{"1":12,"2":4,"3":6},"items":[{"part":1,"num":1,"start":"Cho hàm số y = f(x) có đạo hàm …","md":1,"code":"2H2X2-2","level":"N","note":"..."}]}
+{"declared":{"1":[1,20],"2":[21,21],"3":[22,25],"4":[26,28]},"items":[{"part":1,"num":1,"start":"Cho hàm số y = f(x) có đạo hàm …","md":1,"code":"2H2X2-2","level":"N","note":"..."}]}
 
 BẢNG CHIA DẠNG ID6
 ${taxonomyPromptText()}`
@@ -91,7 +96,7 @@ async function callAi(payload: AiPayload): Promise<{ text: string; provider: str
 }
 
 // ---------- Bộ nhớ đệm: cùng một đề tải lại không tốn lượt AI ----------
-const CACHE_PREFIX = 'ganid6-cache-v2:'
+const CACHE_PREFIX = 'ganid6-cache-v3:'
 const CACHE_MAX = 40
 
 async function sha256(input: string | ArrayBuffer): Promise<string> {
@@ -100,7 +105,7 @@ async function sha256(input: string | ArrayBuffer): Promise<string> {
   return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, '0')).join('')
 }
 
-type CacheValue = { items: ClassifiedItem[]; declared: DeclaredCounts; mode: 'pdf' | 'text' }
+type CacheValue = { items: ClassifiedItem[]; declared: DeclaredRanges; mode: 'pdf' | 'text' }
 
 function cacheGet(key: string): CacheValue | null {
   try {
@@ -138,20 +143,22 @@ function parseJsonLoose(text: string): unknown {
   }
 }
 
-function normalize(raw: unknown): { items: ClassifiedItem[]; declared: DeclaredCounts } {
+function normalize(raw: unknown): { items: ClassifiedItem[]; declared: DeclaredRanges } {
   const obj = raw as { items?: unknown[]; declared?: Record<string, unknown> }
   if (!Array.isArray(obj?.items)) throw new Error('AI trả về dữ liệu không đúng cấu trúc. Hãy thử lại.')
-  const declared: DeclaredCounts = {}
-  for (const p of [1, 2, 3] as PartNo[]) {
-    const n = Number(obj.declared?.[String(p)])
-    if (Number.isInteger(n) && n > 0 && n <= 60) declared[p] = n
+  const declared: DeclaredRanges = {}
+  for (const p of ALL_PARTS) {
+    const v = obj.declared?.[String(p)]
+    if (!Array.isArray(v)) continue
+    const [from, to] = v.map(Number)
+    if (Number.isInteger(from) && Number.isInteger(to) && from >= 1 && to >= from && to <= 99) declared[p] = [from, to]
   }
   const seen = new Set<string>()
   const items: ClassifiedItem[] = []
   for (const it of obj.items as Record<string, unknown>[]) {
     const part = Number(it.part) as PartNo
     const num = Number(it.num)
-    if (![1, 2, 3].includes(part) || !Number.isInteger(num) || num < 1) continue
+    if (!ALL_PARTS.includes(part) || !Number.isInteger(num) || num < 1) continue
     const k = `${part}-${num}`
     if (seen.has(k)) continue // AI lặp câu → giữ lần đầu
     seen.add(k)
@@ -219,8 +226,7 @@ export async function classifyExam(
         (files.length > 1
           ? `Có ${files.length} file PDF: file đầu là đề, các file sau là lời giải của CÙNG đề đó. `
           : 'File PDF là đề thi (có thể kèm lời giải ở cuối). ') +
-        'Hãy xác định TẤT CẢ các câu hỏi của đề theo 3 phần ' +
-        `(part 1 = ${PART_NAMES[1]}; part 2 = ${PART_NAMES[2]}; part 3 = ${PART_NAMES[3]}), ` +
+        `Hãy xác định TẤT CẢ các câu hỏi của đề, kể cả tự luận nếu có (${PART_LEGEND}), giữ đúng số câu in trong đề, ` +
         'không tính trùng phần lời giải lặp lại đề, rồi gán mã dạng ID6 và mức độ cho từng câu.',
     })
   } else {
@@ -228,7 +234,7 @@ export async function classifyExam(
       system: systemPrompt(),
       userText:
         `Gán mã dạng ID6 và mức độ cho ${textQuestions.length} câu sau. ` +
-        `part 1 = ${PART_NAMES[1]}; part 2 = ${PART_NAMES[2]}; part 3 = ${PART_NAMES[3]}. ` +
+        `${PART_LEGEND}. ` +
         `Văn bản được rút từ PDF nên công thức có thể bị vỡ, hãy suy luận theo ngữ cảnh. ` +
         `Trả về đủ ${textQuestions.length} phần tử trong "items".\n\n` +
         textQuestions.map((q) => `=== part=${q.part} num=${q.num} ===\n${q.text}`).join('\n\n'),

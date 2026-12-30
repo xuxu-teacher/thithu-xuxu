@@ -143,7 +143,10 @@ supabase/
 
 Tải PDF đề có lời giải (hoặc 2 file: đề trước, lời giải sau) → AI (Gemini) đọc từng câu và chọn
 dạng theo bảng chia dạng ID6 → giáo viên rà, sửa trong bảng → **Tải file Word** (trùng tên file PDF,
-định dạng như mẫu: `Câu n.  [2D1H2-2]` theo 3 phần).
+định dạng như mẫu: `Câu n.  [2D1H2-2]` theo từng phần).
+
+- Cấu trúc đề tuỳ ý, không cần 12-4-6: có thể thiếu phần, có tự luận (Phần IV hoặc "PHẦN II. TỰ LUẬN"),
+  đánh số lại từ 1 mỗi phần hoặc liên tục cả đề. Phần xếp theo LOẠI câu hỏi — xem `src/utils/examStructure.ts`.
 
 - Bảng dạng: `src/data/id6Taxonomy.ts` (532 dạng, sinh từ file `GV-bang-chia-dang-toan-TEX-ID6`).
 - Mẫu Word (header/footer, lề): `public/templates/mau-gan-id6.docx`.
