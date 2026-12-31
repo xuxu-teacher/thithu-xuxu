@@ -1,11 +1,18 @@
-import { ChangeEvent, FormEvent, useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { ChangeEvent, FormEvent, KeyboardEvent, ReactNode, useEffect, useState } from 'react'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import PageHeader from '../components/PageHeader'
 import * as XLSX from 'xlsx'
 import { supabase } from '../lib/supabaseClient'
 import { ClassRoom, Exam, Student } from '../types'
 import ClassOverallStats from '../components/ClassOverallStats'
 import TuitionReminderModal from '../components/TuitionReminderModal'
+import ClassExamsTab from '../components/ClassExamsTab'
+import ClassOverviewTab from '../components/ClassOverviewTab'
+import { isOnlineTitle } from '../utils/examCategory'
+import '../class-detail.css'
+
+type TabKey = 'tong-quan' | 'de-thi' | 'hoc-sinh' | 'thong-tin' | 'bao-cao'
+const TAB_KEYS: TabKey[] = ['tong-quan', 'de-thi', 'hoc-sinh', 'thong-tin', 'bao-cao']
 
 function randomCode(prefix: string) {
   return prefix + Math.random().toString(36).slice(2, 7).toUpperCase()
@@ -281,16 +288,39 @@ export default function TeacherClassDetail() {
 
   const unpaidStudents = students.filter((s) => !s.tuition_paid)
 
-  // Mở từ thẻ "Báo cáo điểm" ở bảng điều khiển: cuộn thẳng tới phần thống kê
-  const ready = !!classRoom
-  useEffect(() => {
-    if (ready && window.location.hash === '#bao-cao') document.getElementById('bao-cao')?.scrollIntoView()
-  }, [ready, students.length]) // danh sách học sinh tải xong sẽ đẩy phần này xuống -> cuộn lại
+  // Tab nằm trên địa chỉ trang (?tab=...) nên bấm quay lại từ trang kết quả vẫn về đúng tab đang xem.
+  const [params, setParams] = useSearchParams()
+  const wanted = params.get('tab') || window.location.hash.slice(1) // link cũ dạng #bao-cao
+  const tab: TabKey = TAB_KEYS.find((k) => k === wanted) ?? 'de-thi'
+  const openTab = (key: TabKey) => setParams({ tab: key }, { replace: true })
+
+  function handleTabKey(e: KeyboardEvent<HTMLDivElement>) {
+    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
+    if (!step) return
+    e.preventDefault()
+    const next = TAB_KEYS[(TAB_KEYS.indexOf(tab) + step + TAB_KEYS.length) % TAB_KEYS.length]
+    openTab(next)
+    document.getElementById(`tab-${next}`)?.focus()
+  }
 
   if (!classRoom) return <div className="container">Đang tải...</div>
 
+  const onlineCount = exams.filter((ex) => isOnlineTitle(ex.title)).length
+  const tabLabels: Record<TabKey, ReactNode> = {
+    'tong-quan': 'Tổng quan',
+    'de-thi': (
+      <>
+        Đề thi & Đợt thi ({exams.length})
+        {onlineCount > 0 && <span className="class-tab-badge">{onlineCount} ĐỀ ONLINE</span>}
+      </>
+    ),
+    'hoc-sinh': `Học sinh (${students.length})`,
+    'thong-tin': 'Thông tin & Học phí',
+    'bao-cao': 'Báo cáo & Thống kê',
+  }
+
   return (
-    <div className="container">
+    <div className="container class-page">
       <PageHeader
         back={[{ to: '/teacher/dashboard', label: 'Bảng điều khiển' }]}
         title={classRoom.class_name}
@@ -311,171 +341,167 @@ export default function TeacherClassDetail() {
         </p>
       </PageHeader>
 
-      <div className="card">
-        <h3>📢 Công khai thông tin dạy thêm</h3>
-        <p style={{ fontSize: 12.5, color: 'var(--muted)' }}>
-          Hiển thị trực tiếp cho học sinh của lớp này ở trang chủ học sinh.
-        </p>
-        <label>Mức học phí</label>
-        <input value={tuitionFee} onChange={(e) => setTuitionFee(e.target.value)} placeholder="VD: 500.000đ/tháng" />
-        <label>Lịch học</label>
-        <input value={scheduleInfo} onChange={(e) => setScheduleInfo(e.target.value)} placeholder="VD: Thứ 2 - 4 - 6, 18h00 - 20h00" />
-        <label>Thời gian học (thời lượng mỗi buổi)</label>
-        <input value={studyDuration} onChange={(e) => setStudyDuration(e.target.value)} placeholder="VD: 120 phút/buổi" />
-        <button className="btn" onClick={handleSavePublicInfo} disabled={savingPublicInfo}>
-          {savingPublicInfo ? 'Đang lưu...' : 'Lưu thông tin công khai'}
-        </button>
+      <div className="class-tabs" role="tablist" aria-label="Các mục của lớp" onKeyDown={handleTabKey}>
+        {TAB_KEYS.map((key) => (
+          <button
+            key={key}
+            id={`tab-${key}`}
+            type="button"
+            role="tab"
+            aria-selected={tab === key}
+            aria-controls="class-panel"
+            tabIndex={tab === key ? 0 : -1}
+            onClick={() => openTab(key)}
+          >
+            {tabLabels[key]}
+          </button>
+        ))}
       </div>
 
-      <div className="card">
-        <h3>Thêm học sinh</h3>
-
-        <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
-          <form onSubmit={handleAddStudent} style={{ display: 'flex', gap: 12, alignItems: 'flex-end', alignContent: 'flex-start', flex: 1, minWidth: 280, flexWrap: 'wrap' }}>
-            <div style={{ flex: 1 }}>
-              <label>Thêm từng em</label>
-              <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Họ và tên học sinh" required />
-            </div>
-            <div style={{ flex: 1 }}>
-              <label>SĐT (tùy chọn — dùng làm mật khẩu)</label>
-              <input value={newPhone} onChange={(e) => setNewPhone(e.target.value)} placeholder="Để trống sẽ tự sinh mật khẩu" />
-            </div>
-            <button className="btn secondary" type="submit" style={{ marginBottom: 12 }}>
-              Thêm
-            </button>
-          </form>
-
-          <div style={{ flex: 1, minWidth: 280 }}>
-            <label>Hoặc nhập cả danh sách từ file Excel (.xlsx)</label>
-            <input type="file" accept=".xlsx,.xls" onChange={handleImportExcel} disabled={importing} />
-            <p style={{ fontSize: 12.5, margin: 0 }}>
-              File cần có cột <b>Họ và tên</b> (bắt buộc), có thể thêm cột <b>Mã học sinh</b> và{' '}
-              <b>Số điện thoại</b> (đều tùy chọn). Nếu có số điện thoại, mật khẩu ban đầu = số điện thoại;
-              nếu không, hệ thống tự sinh mật khẩu ngẫu nhiên.
-            </p>
-            <button type="button" className="btn secondary" style={{ marginTop: 8 }} onClick={downloadSampleExcel}>
-              📥 Tải file mẫu Excel
-            </button>
-          </div>
-        </div>
-
-        {importing && <p>Đang import danh sách...</p>}
-        {importResult && <div className="explanation" style={{ whiteSpace: 'pre-line' }}>{importResult}</div>}
-        {lastCreated && (
-          <p className="explanation">
-            Đã tạo tài khoản — Mã HS: <b>{lastCreated.code}</b>, Mật khẩu: <b>{lastCreated.password}</b>{' '}
-            (hãy sao chép/gửi cho học sinh ngay, hệ thống không hiển thị lại mật khẩu này).
-          </p>
+      <div id="class-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
+        {tab === 'tong-quan' && (
+          <ClassOverviewTab classRoom={classRoom} students={students} exams={exams} onOpenTab={openTab} />
         )}
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 10 }}>
-          <button
-            type="button"
-            className="btn accent"
-            disabled={unpaidStudents.length === 0}
-            onClick={() => setShowReminder(true)}
-            title={unpaidStudents.length === 0 ? 'Không có học sinh nào chưa nộp học phí' : undefined}
-          >
-            📣 Gửi nhắc học phí ({unpaidStudents.length})
-          </button>
-        </div>
+        {tab === 'de-thi' && <ClassExamsTab exams={exams} students={students} onChanged={loadAll} />}
 
-        <table className="list">
-          <thead>
-            <tr>
-              <th>Mã học sinh</th>
-              <th>Họ và tên</th>
-              <th>SĐT</th>
-              <th>Học phí</th>
-              <th>
-                {students.length > 0 && (
-                  <button className="btn danger" style={{ padding: '4px 10px', fontSize: 12 }} onClick={handleDeleteAllStudents}>
-                    🗑 Xóa toàn bộ ({students.length})
-                  </button>
-                )}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {students.map((s) => (
-              <tr key={s.id}>
-                <td>{s.student_code}</td>
-                <td>{s.full_name}</td>
-                <td>{s.phone || '-'}</td>
-                <td>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, margin: 0, cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      style={{ width: 'auto', marginBottom: 0 }}
-                      checked={!!s.tuition_paid}
-                      onChange={(e) => handleToggleTuition(s.id, e.target.checked)}
-                    />
-                    <span className={`badge ${s.tuition_paid ? 'correct' : 'warn'}`}>
-                      {s.tuition_paid ? 'Đã nộp' : 'Chưa nộp'}
-                    </span>
-                  </label>
-                </td>
-                <td>
-                  <button className="btn danger" style={{ padding: '4px 12px', fontSize: 12.5 }} onClick={() => handleDeleteStudent(s.id, s.full_name)}>
-                    Xóa
-                  </button>
-                </td>
-              </tr>
-            ))}
-            {students.length === 0 && (
-              <tr>
-                <td colSpan={5} style={{ color: 'var(--muted)' }}>
-                  Chưa có học sinh nào.
-                </td>
-              </tr>
+        {tab === 'hoc-sinh' && (
+          <div className="card">
+            <h3>Danh sách học sinh ({students.length})</h3>
+
+            <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
+              <form onSubmit={handleAddStudent} style={{ display: 'flex', gap: 12, alignItems: 'flex-end', alignContent: 'flex-start', flex: 1, minWidth: 280, flexWrap: 'wrap' }}>
+                <div style={{ flex: 1 }}>
+                  <label>Thêm từng em</label>
+                  <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Họ và tên học sinh" required />
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label>SĐT (tùy chọn — dùng làm mật khẩu)</label>
+                  <input value={newPhone} onChange={(e) => setNewPhone(e.target.value)} placeholder="Để trống sẽ tự sinh mật khẩu" />
+                </div>
+                <button className="btn secondary" type="submit" style={{ marginBottom: 12 }}>
+                  Thêm
+                </button>
+              </form>
+
+              <div style={{ flex: 1, minWidth: 280 }}>
+                <label>Hoặc nhập cả danh sách từ file Excel (.xlsx)</label>
+                <input type="file" accept=".xlsx,.xls" onChange={handleImportExcel} disabled={importing} />
+                <p style={{ fontSize: 12.5, margin: 0 }}>
+                  File cần có cột <b>Họ và tên</b> (bắt buộc), có thể thêm cột <b>Mã học sinh</b> và{' '}
+                  <b>Số điện thoại</b> (đều tùy chọn). Nếu có số điện thoại, mật khẩu ban đầu = số điện thoại;
+                  nếu không, hệ thống tự sinh mật khẩu ngẫu nhiên.
+                </p>
+                <button type="button" className="btn secondary" style={{ marginTop: 8 }} onClick={downloadSampleExcel}>
+                  📥 Tải file mẫu Excel
+                </button>
+              </div>
+            </div>
+
+            {importing && <p>Đang import danh sách...</p>}
+            {importResult && <div className="explanation" style={{ whiteSpace: 'pre-line' }}>{importResult}</div>}
+            {lastCreated && (
+              <p className="explanation">
+                Đã tạo tài khoản — Mã HS: <b>{lastCreated.code}</b>, Mật khẩu: <b>{lastCreated.password}</b>{' '}
+                (hãy sao chép/gửi cho học sinh ngay, hệ thống không hiển thị lại mật khẩu này).
+              </p>
             )}
-          </tbody>
-        </table>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 10 }}>
+              <button
+                type="button"
+                className="btn accent"
+                disabled={unpaidStudents.length === 0}
+                onClick={() => setShowReminder(true)}
+                title={unpaidStudents.length === 0 ? 'Không có học sinh nào chưa nộp học phí' : undefined}
+              >
+                📣 Gửi nhắc học phí ({unpaidStudents.length})
+              </button>
+            </div>
+
+            <table className="list">
+              <thead>
+                <tr>
+                  <th>Mã học sinh</th>
+                  <th>Họ và tên</th>
+                  <th>SĐT</th>
+                  <th>Học phí</th>
+                  <th>
+                    {students.length > 0 && (
+                      <button className="btn danger" style={{ padding: '4px 10px', fontSize: 12 }} onClick={handleDeleteAllStudents}>
+                        🗑 Xóa toàn bộ ({students.length})
+                      </button>
+                    )}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {students.map((s) => (
+                  <tr key={s.id}>
+                    <td>{s.student_code}</td>
+                    <td>{s.full_name}</td>
+                    <td>{s.phone || '-'}</td>
+                    <td>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 6, margin: 0, cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          style={{ width: 'auto', marginBottom: 0 }}
+                          checked={!!s.tuition_paid}
+                          onChange={(e) => handleToggleTuition(s.id, e.target.checked)}
+                        />
+                        <span className={`badge ${s.tuition_paid ? 'correct' : 'warn'}`}>
+                          {s.tuition_paid ? 'Đã nộp' : 'Chưa nộp'}
+                        </span>
+                      </label>
+                    </td>
+                    <td>
+                      <button className="btn danger" style={{ padding: '4px 12px', fontSize: 12.5 }} onClick={() => handleDeleteStudent(s.id, s.full_name)}>
+                        Xóa
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {students.length === 0 && (
+                  <tr>
+                    <td colSpan={5} style={{ color: 'var(--muted)' }}>
+                      Chưa có học sinh nào.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {tab === 'thong-tin' && (
+          <div className="card">
+            <h3>📢 Công khai thông tin dạy thêm</h3>
+            <p style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+              Hiển thị trực tiếp cho học sinh của lớp này ở trang chủ học sinh.
+            </p>
+            <label>Mức học phí</label>
+            <input value={tuitionFee} onChange={(e) => setTuitionFee(e.target.value)} placeholder="VD: 500.000đ/tháng" />
+            <label>Lịch học</label>
+            <input value={scheduleInfo} onChange={(e) => setScheduleInfo(e.target.value)} placeholder="VD: Thứ 2 - 4 - 6, 18h00 - 20h00" />
+            <label>Thời gian học (thời lượng mỗi buổi)</label>
+            <input value={studyDuration} onChange={(e) => setStudyDuration(e.target.value)} placeholder="VD: 120 phút/buổi" />
+            <button className="btn" onClick={handleSavePublicInfo} disabled={savingPublicInfo}>
+              {savingPublicInfo ? 'Đang lưu...' : 'Lưu thông tin công khai'}
+            </button>
+          </div>
+        )}
+
+        {tab === 'bao-cao' && (
+          <div className="card">
+            <h3>📈 Thống kê tổng hợp của lớp (qua tất cả các đợt thi)</h3>
+            <ClassOverallStats classId={classId!} students={students} />
+          </div>
+        )}
       </div>
 
       {showReminder && (
         <TuitionReminderModal classId={classId!} students={unpaidStudents} onClose={() => setShowReminder(false)} />
       )}
-
-      <div className="card" id="bao-cao" style={{ scrollMarginTop: 90 }}>
-        <h3>📈 Thống kê tổng hợp của lớp (qua tất cả các đợt thi)</h3>
-        <ClassOverallStats classId={classId!} students={students} />
-      </div>
-
-      <div className="card">
-        <h3>Các đợt thi (toàn bộ đề thi được lưu trữ vĩnh viễn)</h3>
-        <table className="list">
-          <thead>
-            <tr>
-              <th>Đợt</th>
-              <th>Tên đề thi</th>
-              <th>Mở cổng</th>
-              <th>Đóng cổng</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {exams.map((ex) => (
-              <tr key={ex.id}>
-                <td>#{ex.wave_number}</td>
-                <td>{ex.title}</td>
-                <td>{new Date(ex.open_at).toLocaleString('vi-VN')}</td>
-                <td>{new Date(ex.close_at).toLocaleString('vi-VN')}</td>
-                <td>
-                  <Link to={`/teacher/exams/${ex.id}/results`}>Xem thống kê & kết quả →</Link>
-                </td>
-              </tr>
-            ))}
-            {exams.length === 0 && (
-              <tr>
-                <td colSpan={5} style={{ color: 'var(--muted)' }}>
-                  Chưa có đề thi.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
     </div>
   )
 }

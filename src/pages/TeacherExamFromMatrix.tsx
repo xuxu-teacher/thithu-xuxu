@@ -1,6 +1,8 @@
 import { FormEvent, useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import PageHeader from '../components/PageHeader'
+import { ExamNamingFields, useExamNaming } from '../components/ExamCategory'
+import { saveExamCategory } from '../utils/examCategory'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import { getBankCounts, bankCountKey, generateExamFromMatrix } from '../utils/questionBank'
@@ -23,7 +25,8 @@ export default function TeacherExamFromMatrix() {
   const [classRoom, setClassRoom] = useState<ClassRoom | null>(null)
   const [bankCounts, setBankCounts] = useState<Map<string, number>>(new Map())
 
-  const [title, setTitle] = useState('')
+  const naming = useExamNaming(classId)
+  const title = naming.title.trim()
   const [waveNumber, setWaveNumber] = useState(1)
   const [duration, setDuration] = useState(90)
   const [openAt, setOpenAt] = useState('')
@@ -73,7 +76,9 @@ export default function TeacherExamFromMatrix() {
     setResult(null)
     if (!classRoom?.grade) return setError('Lớp này chưa gắn khối — vào mục Bài giảng đặt khối cho lớp trước.')
     if (rows.length === 0 || totalQuestions === 0) return setError('Ma trận cần ít nhất 1 dòng với số câu > 0.')
-    if (!title || !openAt || !closeAt) return setError('Điền đầy đủ tên đề, giờ mở/đóng cổng thi.')
+    const namingProblem = naming.problem()
+    if (namingProblem) return setError(namingProblem)
+    if (!openAt || !closeAt) return setError('Điền đầy đủ giờ mở/đóng cổng thi.')
 
     setSaving(true)
     try {
@@ -106,6 +111,8 @@ export default function TeacherExamFromMatrix() {
         await dropExam()
         throw new Error('Kho câu hỏi chưa có câu nào khớp ma trận này nên chưa tạo đề. Hãy bổ sung kho hoặc sửa ma trận.')
       }
+      const categoryWarn = await saveExamCategory('exams', exam.id, naming.category, naming.chapter)
+      if (categoryWarn) alert('Đề đã lưu. ' + categoryWarn)
       setResult({ examId: exam.id, cells })
     } catch (err: any) {
       setError(err.message || 'Có lỗi khi sinh đề từ ma trận.')
@@ -148,8 +155,7 @@ export default function TeacherExamFromMatrix() {
         <form onSubmit={handleGenerate}>
           <div className="card">
             <h2>1. Thông tin đề thi {classRoom ? `— Lớp ${classRoom.class_name} (Khối ${classRoom.grade || '?'})` : ''}</h2>
-            <label>Tên đề thi</label>
-            <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="VD: Đề kiểm tra Chương 1 - Đợt 1" />
+            <ExamNamingFields naming={naming} />
 
             <label>Đợt thi số mấy</label>
             <input type="number" min={1} value={waveNumber} onChange={(e) => setWaveNumber(Number(e.target.value))} />

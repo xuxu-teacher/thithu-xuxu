@@ -1,6 +1,8 @@
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import PageHeader from '../components/PageHeader'
+import { ChapterInput } from '../components/ExamCategory'
+import { CATEGORIES, ExamCategory, categoryLabel, categoryOf, saveExamCategory } from '../utils/examCategory'
 import { v4 as uuid } from 'uuid'
 import { supabase } from '../lib/supabaseClient'
 import { parseWordExam, DraftQuestionData } from '../utils/docxParser'
@@ -49,6 +51,8 @@ export default function TeacherExamEdit() {
 
   const [exam, setExam] = useState<Exam | null>(null)
   const [title, setTitle] = useState('')
+  const [category, setCategory] = useState<ExamCategory | ''>('') // '' = đề cũ, web nhận theo tên
+  const [chapter, setChapter] = useState('')
   const [waveNumber, setWaveNumber] = useState(1)
   const [duration, setDuration] = useState(90)
   const [scoringMethod, setScoringMethod] = useState<ScoringMethod>('ministry_partial')
@@ -114,6 +118,8 @@ export default function TeacherExamEdit() {
       if (e) {
         setExam(e as Exam)
         setTitle((e as Exam).title)
+        setCategory(((e as Exam).category as ExamCategory) || '')
+        setChapter((e as Exam).chapter_label || '')
         setWaveNumber((e as Exam).wave_number)
         setDuration((e as Exam).duration_minutes)
         setScoringMethod((e as Exam).scoring_method)
@@ -287,6 +293,10 @@ export default function TeacherExamEdit() {
       const warns: string[] = []
       const settingsWarn = await saveExamSettings(examId!, settings)
       if (settingsWarn) warns.push(settingsWarn)
+      if (category !== (exam!.category || '') || chapter !== (exam!.chapter_label || '')) {
+        const categoryWarn = await saveExamCategory('exams', examId!, category || null, chapter)
+        if (categoryWarn) warns.push(categoryWarn)
+      }
       // Chấm lại bài ĐÃ nộp theo đáp án/điểm/cách chấm mới (trước đây điểm cũ giữ nguyên -> lệch với lời giải hiển thị).
       setSaveStep('Đang chấm lại các bài đã nộp...')
       const { data: regraded, error: rgErr } = await supabase.rpc('regrade_exam', { p_exam_id: examId })
@@ -430,6 +440,19 @@ export default function TeacherExamEdit() {
             <h2>Thiết lập đề thi</h2>
             <label>Tên đề thi</label>
             <input value={title} onChange={(e) => setTitle(e.target.value)} required />
+            <label>Chuyên mục / Mục đích đề thi</label>
+            <select value={category} onChange={(e) => setCategory(e.target.value as ExamCategory | '')}>
+              <option value="">Tự nhận theo tên đề (hiện là: {categoryLabel(categoryOf({ title }))})</option>
+              {CATEGORIES.map((c) => (
+                <option key={c.value} value={c.value}>{c.label}</option>
+              ))}
+            </select>
+            {category === 'on_chuong' && (
+              <>
+                <label>Chương</label>
+                <ChapterInput value={chapter} onChange={setChapter} />
+              </>
+            )}
             <div style={{ display: 'flex', gap: 12 }}>
               <div style={{ flex: 1 }}>
                 <label>Đợt thi số</label>

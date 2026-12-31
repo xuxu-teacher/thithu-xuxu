@@ -1,6 +1,8 @@
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import PageHeader from '../components/PageHeader'
+import { ExamNamingFields, useExamNaming } from '../components/ExamCategory'
+import { saveExamCategory } from '../utils/examCategory'
 import { v4 as uuid } from 'uuid'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
@@ -34,7 +36,8 @@ export default function TeacherExamCreate() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
 
-  const [title, setTitle] = useState('')
+  const naming = useExamNaming(classId)
+  const title = naming.title.trim()
   const [waveNumber, setWaveNumber] = useState(1)
   const [duration, setDuration] = useState(90)
   const [openAt, setOpenAt] = useState('')
@@ -98,6 +101,7 @@ export default function TeacherExamCreate() {
   async function handleUploadWord(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     if (!file) return
+    naming.applyFileName(file.name)
     // File đề gốc là PDF: không tách câu được từ PDF -> giữ làm file đề cho học sinh tải sau khi thi.
     if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
       setAttach((a) => ({ ...a, source: file }))
@@ -211,6 +215,8 @@ export default function TeacherExamCreate() {
   async function handleSave(e: FormEvent) {
     e.preventDefault()
     setError(null)
+    const namingProblem = naming.problem()
+    if (namingProblem) return setError(namingProblem)
     if (questions.length === 0) return setError('Đề thi cần ít nhất 1 câu hỏi.')
     if (!(new Date(closeAt).getTime() > new Date(openAt).getTime()))
       return setError('Giờ đóng cổng thi phải sau giờ mở cổng thi.')
@@ -266,6 +272,7 @@ export default function TeacherExamCreate() {
       // Lỗi ở bước này KHÔNG làm hỏng đề đã lưu — cô bổ sung được ở trang Sửa đề.
       const attachWarns: string[] = []
       const settingsWarn = await saveExamSettings(exam.id, settings)
+      const categoryWarn = await saveExamCategory('exams', exam.id, naming.category, naming.chapter)
       const hasExplanations = questions.some((q) => (q.explanation_html || '').trim() !== '')
       for (const kind of ['source', 'solution'] as ExamFileKind[]) {
         const label = kind === 'source' ? 'đề thi' : 'lời giải chi tiết'
@@ -290,6 +297,7 @@ export default function TeacherExamCreate() {
         alert('Đề đã lưu. ' + attachWarns.join('\n') + '\nVào "Sửa đề" → mục "Tài liệu đính kèm" để bổ sung.')
 
       if (settingsWarn) alert('Đề đã lưu. ' + settingsWarn)
+      if (categoryWarn) alert('Đề đã lưu. ' + categoryWarn)
 
       navigate(`/teacher/classes/${classId}`)
     } catch (err: any) {
@@ -415,8 +423,7 @@ export default function TeacherExamCreate() {
             </div>
           )}
 
-          <label>Tên đề thi</label>
-          <input value={title} onChange={(e) => setTitle(e.target.value)} required />
+          <ExamNamingFields naming={naming} />
 
           <div style={{ display: 'flex', gap: 12 }}>
             <div style={{ flex: 1 }}>

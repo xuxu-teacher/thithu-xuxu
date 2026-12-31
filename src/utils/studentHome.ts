@@ -12,6 +12,7 @@ export interface HomeExam {
   close_at: string
   attempt_status: string
   eligible: boolean
+  category?: string | null // có sau nang_cap_2026_12_31_chuyen_muc.sql; chưa có thì suy từ tên đề
 }
 
 export interface HomeProgress {

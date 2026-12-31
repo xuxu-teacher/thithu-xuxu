@@ -2,11 +2,13 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import PageHeader from '../components/PageHeader'
 import { supabase } from '../lib/supabaseClient'
+import { CategoryBadge } from '../components/ExamCategory'
 import { useAuth } from '../context/AuthContext'
 
 interface Row {
   id: string
   title: string
+  category?: string | null
   wave_number: number
   open_at: string
   close_at: string
@@ -24,13 +26,14 @@ export default function TeacherAllExams() {
     async function load() {
       const { data } = await supabase
         .from('exams')
-        .select('id, title, wave_number, open_at, close_at, class_id, classes(class_name, class_code)')
+        .select('*, classes(class_name, class_code)') // *: cột category có thể chưa có
         .eq('teacher_id', teacher!.id)
         .order('created_at', { ascending: false })
 
       const mapped: Row[] = (data || []).map((e: any) => ({
         id: e.id,
         title: e.title,
+        category: e.category,
         wave_number: e.wave_number,
         open_at: e.open_at,
         close_at: e.close_at,
@@ -61,6 +64,7 @@ export default function TeacherAllExams() {
               <th>Lớp</th>
               <th>Đợt</th>
               <th>Tên đề thi</th>
+              <th>Chuyên mục</th>
               <th>Mở cổng</th>
               <th>Đóng cổng</th>
               <th></th>
@@ -74,6 +78,7 @@ export default function TeacherAllExams() {
                 </td>
                 <td>#{r.wave_number}</td>
                 <td>{r.title}</td>
+                <td><CategoryBadge exam={r} /></td>
                 <td>{new Date(r.open_at).toLocaleDateString('vi-VN')}</td>
                 <td>{new Date(r.close_at).toLocaleDateString('vi-VN')}</td>
                 <td style={{ whiteSpace: 'nowrap' }}>
@@ -87,7 +92,7 @@ export default function TeacherAllExams() {
             ))}
             {!loading && rows.length === 0 && (
               <tr>
-                <td colSpan={6} style={{ color: 'var(--muted)' }}>
+                <td colSpan={7} style={{ color: 'var(--muted)' }}>
                   Chưa có đề thi nào được tạo.
                 </td>
               </tr>

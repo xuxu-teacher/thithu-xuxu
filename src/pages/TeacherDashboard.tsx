@@ -262,7 +262,7 @@ export default function TeacherDashboard() {
           ) : (
             <div className="modal-list">
               {classes.map((c) => (
-                <Link key={c.id} to={dialog === 'exam' ? `/teacher/classes/${c.id}/exams/new-hub` : `/teacher/classes/${c.id}#bao-cao`}>
+                <Link key={c.id} to={dialog === 'exam' ? `/teacher/classes/${c.id}/exams/new-hub` : `/teacher/classes/${c.id}?tab=bao-cao`}>
                   <Icon name={dialog === 'exam' ? 'plus' : 'chart'} size={20} />
                   <span><b>{c.class_name}</b><small>{c.grade ? `Khối ${c.grade}, mã ${c.class_code}` : `Mã ${c.class_code}`}</small></span>
                 </Link>

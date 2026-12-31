@@ -5,6 +5,7 @@ import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import { generateSimilarQuestions } from '../utils/generateSimilar'
 import { Exam, Question } from '../types'
+import { ExamCategory, saveExamCategory } from '../utils/examCategory'
 
 export default function TeacherExamSimilar() {
   const { examId } = useParams()
@@ -98,6 +99,8 @@ export default function TeacherExamSimilar() {
         throw qErr
       }
 
+      if (sourceExam.category)
+        await saveExamCategory('exams', newExam.id, sourceExam.category as ExamCategory, sourceExam.chapter_label || '')
       navigate(`/teacher/exams/${newExam.id}/edit`)
     } catch (err: any) {
       setError(err.message || 'Có lỗi khi sinh đề tương tự.')

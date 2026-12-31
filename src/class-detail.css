@@ -1,0 +1,79 @@
+/* Trang chi tiết lớp (giáo viên): hệ thống tab */
+.class-page { max-width: 1400px; }
+.class-tabs { display: flex; gap: 6px; margin-bottom: 18px; padding: 6px; overflow-x: auto; scrollbar-width: thin; background: white; border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); }
+.class-tabs button { flex: 1 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 8px 16px; border: 0; border-radius: 11px; background: transparent; color: var(--text-secondary); font: 600 14.5px Inter, 'Be Vietnam Pro', sans-serif; white-space: nowrap; cursor: pointer; }
+.class-tabs button:hover { background: var(--primary-light); color: var(--text); }
+.class-tabs button[aria-selected='true'] { background: var(--primary); color: white; box-shadow: var(--shadow-sm); }
+.class-tabs button:focus-visible { outline-offset: -3px; }
+.class-tab-badge { padding: 2px 8px; border-radius: 999px; background: var(--accent); color: var(--text); font-size: 12px; font-weight: 700; }
+
+.gate { display: inline-block; padding: 2px 9px; border-radius: 8px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.gate-open { background: var(--success-light); color: var(--success); }
+.gate-closed { background: var(--danger-light); color: #b91c1c; }
+.gate-upcoming { background: var(--warn-light); color: #92400e; }
+
+.class-recent { list-style: none; margin: 0; padding: 0; }
+.class-recent li { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 11px 0; border-top: 1px solid #e2e8f0; }
+.class-recent li:first-child { border-top: 0; }
+.class-recent a { font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+.class-recent small { font-size: 12.5px; color: var(--text-secondary); }
+
+/* Tổng quan */
+.class-stat { display: block; font: inherit; color: inherit; cursor: pointer; }
+.class-stat:hover { border-color: var(--primary); }
+.class-stat span { display: block; }
+.class-overview { display: grid; grid-template-columns: 3fr 2fr; gap: 18px; align-items: start; }
+.class-info { margin: 0 0 16px; }
+.class-info div { padding: 9px 0; border-bottom: 1px solid #e2e8f0; }
+.class-info dt { font-size: 13px; color: var(--text-secondary); }
+.class-info dd { margin: 2px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+
+/* Đề thi & Đợt thi */
+.exam-toolbar { display: grid; gap: 12px; margin-bottom: 18px; }
+.exam-toolbar > * { min-width: 0; }
+.exam-toolbar-row { display: flex; gap: 10px; }
+.exam-toolbar-row input { flex: 1; min-width: 0; margin: 0; min-height: 42px; }
+.exam-toolbar-row .btn { flex: none; }
+.exam-columns { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 18px; align-items: start; }
+.exam-columns .card { min-width: 0; padding: 20px; }
+.table-scroll { overflow-x: auto; }
+.exam-table th { white-space: nowrap; }
+.exam-table th, .exam-table td { padding: 11px 9px; }
+.exam-table .exam-name { min-width: 170px; font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
+.exam-table .exam-actions { min-width: 178px; }
+.exam-actions a { display: block; padding: 3px 0; font-size: 13.5px; }
+
+.class-accordion summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; cursor: pointer; list-style: none; }
+.class-accordion summary::-webkit-details-marker { display: none; }
+.class-accordion summary::before { content: '▸'; color: var(--primary); }
+.class-accordion[open] summary::before { content: '▾'; }
+.class-accordion[open] summary { margin-bottom: 18px; }
+.accordion-hint { font-size: 13px; color: var(--text-secondary); }
+.class-accordion[open] .accordion-hint { display: none; }
+.accordion-sum { margin-left: auto; font-size: 13.5px; }
+
+.modal-wide { width: min(980px, calc(100vw - 32px)); }
+.wave-list { max-height: 58dvh; overflow-y: auto; margin-bottom: 12px; }
+.wave-row { display: grid; grid-template-columns: 74px 1fr 1fr 1fr; gap: 10px; margin: 0 0 10px; padding: 8px 14px 12px; border: 1px solid var(--border); border-radius: 12px; min-width: 0; }
+.wave-row legend { padding: 0 6px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.wave-row label { margin: 0; min-width: 0; }
+.wave-row input, .wave-row select { margin: 4px 0 0; }
+
+@media (max-width: 1240px) { .exam-table .exam-actions { min-width: 104px; } }
+@media (max-width: 1100px) {
+  .class-tabs { gap: 2px; }
+  .class-tabs button { padding: 8px 9px; font-size: 13.5px; gap: 6px; }
+  .class-tab-badge { padding: 2px 6px; font-size: 11px; }
+  .exam-columns .card { padding: 16px; }
+  .exam-table th { white-space: normal; }
+  .exam-table th, .exam-table td { padding: 10px 6px; }
+  .exam-table .exam-name { min-width: 130px; }
+  .exam-columns { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .exam-columns .class-recent { display: flex; gap: 18px; overflow-x: auto; }
+  .exam-columns .class-recent li { flex: 0 0 200px; border-top: 0; padding: 4px 0; }
+}
+@media (max-width: 760px) {
+  .class-overview { grid-template-columns: 1fr; gap: 0; }
+  .wave-row { grid-template-columns: 1fr 1fr; }
+  .accordion-sum { margin-left: 0; }
+}

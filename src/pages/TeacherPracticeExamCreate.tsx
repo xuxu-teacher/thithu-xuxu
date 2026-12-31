@@ -1,6 +1,8 @@
 import { ChangeEvent, FormEvent, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import PageHeader from '../components/PageHeader'
+import { ExamNamingFields, useExamNaming } from '../components/ExamCategory'
+import { saveExamCategory } from '../utils/examCategory'
 import { v4 as uuid } from 'uuid'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
@@ -29,7 +31,8 @@ export default function TeacherPracticeExamCreate() {
   const { teacher } = useAuth()
   const navigate = useNavigate()
 
-  const [title, setTitle] = useState('')
+  const naming = useExamNaming(classId)
+  const title = naming.title.trim()
   const [duration, setDuration] = useState(45)
   const [questions, setQuestions] = useState<DraftQuestionData[]>([])
   const [parsing, setParsing] = useState(false)
@@ -51,7 +54,7 @@ export default function TeacherPracticeExamCreate() {
         ...prev,
         ...usable.map((q, i) => ({ ...q, key: uuid(), order_index: prev.length + i + 1 })),
       ])
-      if (!title) setTitle(file.name.replace(/\.docx$/i, ''))
+      naming.applyFileName(file.name)
 
       const notices: string[] = [`Đã tách được ${usable.length} câu hỏi từ file Word.`]
       if (skippedEssay > 0)
@@ -89,7 +92,8 @@ export default function TeacherPracticeExamCreate() {
   async function handleSave(e: FormEvent) {
     e.preventDefault()
     setError(null)
-    if (!title) return setError('Điền tên đề thi thử.')
+    const namingProblem = naming.problem()
+    if (namingProblem) return setError(namingProblem)
     if (questions.length === 0) return setError('Đề cần ít nhất 1 câu hỏi — tải file Word lên trước.')
     setSaving(true)
     try {
@@ -116,6 +120,8 @@ export default function TeacherPracticeExamCreate() {
         throw qErr
       }
 
+      const categoryWarn = await saveExamCategory('practice_exams', pe.id, naming.category, naming.chapter)
+      if (categoryWarn) alert('Đề đã lưu. ' + categoryWarn)
       navigate(`/teacher/classes/${classId}`)
     } catch (err: any) {
       setError(err.message || 'Có lỗi khi lưu đề thi thử.')
@@ -136,8 +142,7 @@ export default function TeacherPracticeExamCreate() {
 
       <form onSubmit={handleSave}>
         <div className="card">
-          <label>Tên đề thi thử</label>
-          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="VD: Đề luyện tập Chương 1" />
+          <ExamNamingFields naming={naming} />
 
           <label>Thời gian gợi ý làm bài (phút, chỉ để hiển thị, không tự nộp bài)</label>
           <input type="number" min={1} value={duration} onChange={(e) => setDuration(Number(e.target.value))} />

@@ -4,6 +4,8 @@ import { useAuth } from '../context/AuthContext'
 import { HomeExam, HomeProgress, PublicInfo, fetchStudentHome } from '../utils/studentHome'
 import { ExamFileUrls } from '../utils/examFilesApi'
 import ExamFileButtons from '../components/ExamFileButtons'
+import { CategoryBadge, CategoryPills } from '../components/ExamCategory'
+import { CategoryFilter, categoryFilters, matchCategory } from '../utils/examCategory'
 import Icon from '../components/Icon'
 import { greeting } from '../utils/greeting'
 import '../dashboard.css'
@@ -51,6 +53,8 @@ export default function StudentDashboard() {
     }
   }, [student, reloadKey])
 
+  const [filter, setFilter] = useState<CategoryFilter>('all')
+
   const now = Date.now()
 
   const scale10 = progress.filter((p) => p.max_points > 0).map((p) => Math.round((p.score / p.max_points) * 100) / 10)
@@ -65,8 +69,9 @@ export default function StudentDashboard() {
   const openAt = (r: HomeExam) => new Date(r.open_at).getTime()
   const closeAt = (r: HomeExam) => new Date(r.close_at).getTime()
   const isOpenNow = (r: HomeExam) => r.eligible && now >= openAt(r) && now <= closeAt(r)
-  const done = rows.filter(isDone)
-  const todo = rows.filter((r) => !isDone(r))
+  const shown = rows.filter((r) => matchCategory(r, filter))
+  const done = shown.filter(isDone)
+  const todo = shown.filter((r) => !isDone(r))
   // Đề đang mở lên đầu; còn lại giữ thứ tự đợt thi
   const todoSorted = [...todo.filter(isOpenNow), ...todo.filter((r) => !isOpenNow(r))]
 
@@ -82,6 +87,7 @@ export default function StudentDashboard() {
     if (isOpenNow(r))
       return (
         <article key={r.exam_id} className="exam-card is-open">
+          <CategoryBadge exam={r} />
           <h3>{name}</h3>
           {meta(r)}
           <Link to={take} state={{ title: r.title }} className="btn">
@@ -93,6 +99,7 @@ export default function StudentDashboard() {
     const missed = r.eligible && now > closeAt(r)
     return (
       <article key={r.exam_id} className={`exam-card ${missed ? 'is-missed' : ''}`}>
+        <CategoryBadge exam={r} />
         <h3>{name}</h3>
         {meta(r)}
         <div className="exam-card-actions">
@@ -116,6 +123,7 @@ export default function StudentDashboard() {
     const opened = f.opened ?? now >= closeAt(r)
     return (
       <article key={r.exam_id} className="exam-card">
+        <CategoryBadge exam={r} />
         <h3>Đợt {r.wave_number}: {r.title}</h3>
         {meta(r)}
         <div className="exam-card-actions" style={{ marginBottom: 12 }}>
@@ -147,6 +155,12 @@ export default function StudentDashboard() {
         </div>
 
         <h2 className="td-heading">Bài thi cần làm</h2>
+        {/* Chỉ một chuyên mục thì không cần lọc */}
+        {categoryFilters(rows, true).length > 2 && (
+          <div style={{ marginBottom: 14 }}>
+            <CategoryPills exams={rows} value={filter} onChange={setFilter} hideEmpty />
+          </div>
+        )}
         {state === 'loading' && rows.length === 0 && <p>Đang tải danh sách đợt thi...</p>}
         {state === 'error' && (
           <div className="exam-card">
@@ -158,7 +172,7 @@ export default function StudentDashboard() {
         )}
         {state === 'ok' && todo.length === 0 && (
           <div className="exam-card">
-            <p>{rows.length === 0 ? 'Chưa có đợt thi nào.' : 'Em đã hoàn thành tất cả các đợt thi hiện có.'}</p>
+            <p>{rows.length === 0 ? 'Chưa có đợt thi nào.' : filter !== 'all' ? 'Không còn bài nào cần làm trong chuyên mục này.' : 'Em đã hoàn thành tất cả các đợt thi hiện có.'}</p>
           </div>
         )}
         {todoSorted.map(renderTodo)}
@@ -185,7 +199,7 @@ export default function StudentDashboard() {
 
         {done.length > 0 && (
           <>
-            <h2 className="td-heading">Bài đã nộp ({done.length}/{rows.length})</h2>
+            <h2 className="td-heading">Bài đã nộp ({done.length}/{shown.length})</h2>
             {done.map(renderDone)}
           </>
         )}

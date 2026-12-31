@@ -64,6 +64,9 @@ export interface Exam {
   shuffle_options?: boolean
   require_fullscreen?: boolean
   max_violations?: number
+  // Chuyên mục (supabase/nang_cap_2026_12_31_chuyen_muc.sql); null = đề cũ, web suy từ tên đề
+  category?: string | null
+  chapter_label?: string | null
 }
 
 /** Kết quả RPC get_exam_files: URL luôn null khi học sinh chưa nộp bài. */
@@ -243,6 +246,7 @@ export interface PracticeExam {
   duration_minutes: number
   question_count: number
   created_at: string
+  category?: string | null
 }
 
 export interface PracticeQuestion {

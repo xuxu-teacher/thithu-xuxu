@@ -31,7 +31,8 @@ with can_co(loai, ten, file_sql) as (values
   ('hàm','get_exam_result','schema_performance.sql'), ('hàm','get_exam_solutions','schema_performance.sql'),
   ('hàm','student_home','schema_performance.sql'), ('hàm','submit_attempt','schema_performance.sql'),
   ('hàm','save_attempt_progress','schema_performance.sql'), ('hàm','lock_objective_answers','schema_performance.sql'),
-  ('cột','exams.content_version','schema_performance.sql')
+  ('cột','exams.content_version','schema_performance.sql'),
+  ('cột','exams.category','nang_cap_2026_12_31_chuyen_muc.sql'), ('cột','practice_exams.category','nang_cap_2026_12_31_chuyen_muc.sql')
 ), kq as (
   select c.*, case c.loai
     when 'hàm' then exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
